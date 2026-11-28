@@ -92,8 +92,17 @@ def generate(args):
                         args.prompt_node, "template.png", "photo.png", args.prompt)
     template_name = upload_image(server, args.input)
     photo_name = upload_image(server, args.reference)
+    prompt = args.prompt
+    if args.neutral_scan:
+        prompt += (" Neutral clinical studio capture: perfectly front-facing, eyes looking forward, relaxed neutral expression, "
+                   "mouth naturally closed, even diffuse frontal illumination, accurate natural skin tones, "
+                   "preserve pore detail, wrinkles, freckles, scars, facial proportions and identity. "
+                   "Do not add makeup, beauty smoothing, dramatic shadows or stylization. "
+                   "Preserve the supplied UV template layout without moving landmarks. "
+                   "Never remove defining accessories visible in reference, including braces, glasses or piercings; "
+                   "if reference does not show a detail, do not invent it.")
     workflow = configured_workflow(workflow, args.input_node, args.reference_node,
-                                   args.prompt_node, template_name, photo_name, args.prompt)
+                                   args.prompt_node, template_name, photo_name, prompt)
     client_id = uuid.uuid4().hex
     queued = request_json(server + "/prompt", {"prompt": workflow, "client_id": client_id})
     prompt_id = queued.get("prompt_id")
@@ -139,6 +148,7 @@ def main(argv=None):
     parser.add_argument("--output", required=True)
     parser.add_argument("--server", default="http://127.0.0.1:8188")
     parser.add_argument("--timeout", type=int, default=1200)
+    parser.add_argument("--neutral-scan", action="store_true", help="Request neutral expression, even lighting and preserved facial details")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout <= 7200:
         parser.error("--timeout must be between 1 and 7200 seconds")
