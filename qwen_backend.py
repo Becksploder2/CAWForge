@@ -5,6 +5,7 @@ prompt node, and a SaveImage node. No model installation is performed.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import time
 import uuid
@@ -82,6 +83,13 @@ def save_texture(raw, destination):
 
 
 def generate(args):
+    output = Path(args.output)
+    for source in (args.input, args.reference, args.workflow):
+        source = Path(source)
+        if output.resolve() == source.resolve() or (
+            output.exists() and source.exists() and os.path.samefile(output, source)
+        ):
+            raise ValueError("Output must not overwrite an input photograph, template or workflow")
     parsed = urllib.parse.urlsplit(args.server)
     if parsed.scheme != "http" or parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError("For safety, the ComfyUI server must be local HTTP (127.0.0.1)")
