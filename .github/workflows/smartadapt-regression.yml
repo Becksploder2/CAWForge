@@ -1,0 +1,21 @@
+name: SmartAdapt experimental regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [experiment/smartadapt-face-scan-trial]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install image dependency
+        run: python -m pip install Pillow
+      - name: Compile Python source
+        run: python -m py_compile neutral_face_reference.py qwen_backend.py
+      - name: Run offline regression tests
+        run: python -m unittest -v test_qwen_backend test_neutral_face_reference
