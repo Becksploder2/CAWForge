@@ -27,10 +27,30 @@ def prepare_reference(source, destination, *, strength=0.35):
     balanced = ImageEnhance.Contrast(balanced).enhance(1 + 0.05*strength)
     destination.parent.mkdir(parents=True, exist_ok=True)
     balanced.save(destination, "PNG")
+    # Global photo diagnostics only: not a substitute for facial landmark inspection.
+    grayscale = ImageOps.grayscale(img)
+    luminance = ImageStat.Stat(grayscale).mean[0]
+    histogram = grayscale.histogram()
+    pixels = img.width * img.height
+    dark_fraction = sum(histogram[:12]) / pixels
+    bright_fraction = sum(histogram[244:]) / pixels
+    warnings = []
+    if luminance < 65:
+        warnings.append("Image is globally dark; consider a more evenly lit source")
+    if luminance > 205:
+        warnings.append("Image is globally bright; skin highlights may be lost")
+    if dark_fraction > 0.25:
+        warnings.append("Substantial near-black clipping; shadow details may be unrecoverable")
+    if bright_fraction > 0.25:
+        warnings.append("Substantial highlight clipping; lost detail cannot be reconstructed faithfully")
     report = {
         "source": str(source), "output": str(destination),
         "size": list(img.size), "strength": strength,
         "white_balance_gains": [round(v, 5) for v in gains],
+        "global_luminance": round(luminance, 2),
+        "dark_clipping_fraction": round(dark_fraction, 4),
+        "bright_clipping_fraction": round(bright_fraction, 4),
+        "quality_warnings": warnings,
         "limitations": [
             "Expression is not changed. A neutral-expression reference is required for accurate neutral geometry.",
             "Lighting normalization cannot recover clipped highlights, deep shadow detail or out-of-focus features.",
