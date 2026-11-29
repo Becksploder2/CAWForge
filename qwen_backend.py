@@ -103,7 +103,10 @@ def generate(args):
     prompt = args.prompt
     if args.neutral_scan:
         prompt += (" Neutral clinical studio capture: perfectly front-facing, eyes looking forward, relaxed neutral expression, "
-                   "mouth naturally closed, even diffuse frontal illumination, accurate natural skin tones, "
+                   "relaxed jaw and lips, naturally closed unless the reference visibly shows teeth or braces; "
+                   "in that case retain the minimum natural lip opening needed to preserve the visible dental detail, "
+                   "without a smile or exaggerated expression. Never expose hidden teeth or invent braces. "
+                   "Use even diffuse frontal illumination, accurate natural skin tones, "
                    "preserve pore detail, wrinkles, freckles, scars, facial proportions and identity. "
                    "Do not add makeup, beauty smoothing, dramatic shadows or stylization. "
                    "Preserve the supplied UV template layout without moving landmarks. "
