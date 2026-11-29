@@ -9,10 +9,21 @@ import json
 from pathlib import Path
 from PIL import Image, ImageEnhance, ImageOps, ImageStat
 
+def require_distinct_paths(*paths):
+    """Reject aliases before writing any output, including existing hard links."""
+    paths = [Path(p) for p in paths]
+    for i, left in enumerate(paths):
+        for right in paths[i + 1:]:
+            if left.resolve() == right.resolve() or (
+                left.exists() and right.exists() and left.samefile(right)
+            ):
+                raise ValueError("Source, output and report paths must be distinct")
+
 def prepare_reference(source, destination, *, strength=0.35):
     if not 0 <= strength <= 1:
         raise ValueError("strength must be between 0 and 1")
     source, destination = Path(source), Path(destination)
+    require_distinct_paths(source, destination)
     with Image.open(source) as original:
         img = ImageOps.exif_transpose(original).convert("RGB")
     if min(img.size) < 512:
@@ -66,6 +77,8 @@ def main():
     parser.add_argument("--strength", type=float, default=0.35)
     parser.add_argument("--report", help="optional quality-report JSON path")
     args = parser.parse_args()
+    if args.report:
+        require_distinct_paths(args.source, args.output, args.report)
     report = prepare_reference(args.source, args.output, strength=args.strength)
     if args.report:
         Path(args.report).write_text(json.dumps(report, indent=2), encoding="utf-8")
