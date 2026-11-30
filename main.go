@@ -264,50 +264,32 @@ func resolveFaceTextureTemplate(g string,n int)(string,error){
  }
  return "",fmt.Errorf("selected face template %s missing from assets/templates/%s; install it or choose another. No texture was generated",id,folder)
 }
+// Face Texture Studio always uses the installed selected F/M face template.
+// The scanner rejects missing/detector-incompatible templates instead of
+// producing a center-cropped oval masquerading as a successful face texture.
 func generateTexture(photoPath,outPath,templatePath string)error{
- imageWorkGate<-struct{}{}
- defer func(){<-imageWorkGate}()
- t,err:=os.Open(templatePath);if err!=nil{return fmt.Errorf("cannot open selected face template: %w",err)};defer t.Close()
- base,_,err:=image.Decode(t);if err!=nil{return fmt.Errorf("selected face template is unreadable: %w",err)}
- tb:=base.Bounds()
- if tb.Dx()<256||tb.Dy()<256{return fmt.Errorf("selected face template is too small: %dx%d",tb.Dx(),tb.Dy())}
- f,err:=os.Open(photoPath);if err!=nil{return err};defer f.Close()
- im,_,err:=image.Decode(f);if err!=nil{return err}
- b:=im.Bounds();w,h:=b.Dx(),b.Dy()
- if w<100||h<100{return fmt.Errorf("photo too small")}
- // Face-only elliptical matte: discard the original photograph background.
- // This is a centered-photo fallback, not a landmark/segmentation model.
- cropW:=int(float64(w)*0.62);cropH:=int(float64(h)*0.78)
- if cropW>cropH*3/4{cropW=cropH*3/4}
- if cropW<1{cropW=1};if cropH>h{cropH=h}
- cx:=b.Min.X+w/2;cy:=b.Min.Y+h/2
- x0:=cx-cropW/2;y0:=cy-cropH/2
- if x0<b.Min.X{x0=b.Min.X};if y0<b.Min.Y{y0=b.Min.Y}
- if x0+cropW>b.Max.X{x0=b.Max.X-cropW};if y0+cropH>b.Max.Y{y0=b.Max.Y-cropH}
- // Preserve the installed template's layout as the exported canvas.
- // Only blend the central facial region; never replace the UV outside it
- // with a flat sampled-skin fill.
- dst:=image.NewRGBA(image.Rect(0,0,820,820))
- for y:=0;y<820;y++{for x:=0;x<820;x++{
-  tx:=tb.Min.X+x*tb.Dx()/820;ty:=tb.Min.Y+y*tb.Dy()/820
-  rr,gg,bb0,aa:=base.At(tx,ty).RGBA()
-  dst.SetRGBA(x,y,color.RGBA{uint8(rr>>8),uint8(gg>>8),uint8(bb0>>8),uint8(aa>>8)})
- }}
- for y:=0;y<820;y++{for x:=0;x<820;x++{
-  // Oval excludes outer photographic backdrop; soft edges blend into skin.
-  fx:=(float64(x)-106)/608;fy:=(float64(y)-25)/770
-  nx:=(fx-0.5)/0.5;ny:=(fy-0.5)/0.5
-  radius:=math.Sqrt(nx*nx+ny*ny)
-  alpha:=math.Max(0,math.Min(1,(0.88-radius)/0.16))
-  if fx<0||fx>=1||fy<0||fy>=1||alpha<=0{continue}
-  sx:=x0+int(fx*float64(cropW));sy:=y0+int(fy*float64(cropH))
-  r,g,bb,_:=im.At(sx,sy).RGBA()
-  br,bg2,bb2,_:=dst.At(x,y).RGBA()
-  // Keep template UV detail outside the source-face matte.
-  dst.SetRGBA(x,y,color.RGBA{uint8(alpha*float64(r>>8)+(1-alpha)*float64(br>>8)),uint8(alpha*float64(g>>8)+(1-alpha)*float64(bg2>>8)),uint8(alpha*float64(bb>>8)+(1-alpha)*float64(bb2>>8)),255})
- }}
- o,err:=os.Create(outPath);if err!=nil{return err};defer o.Close()
- return png.Encode(o,dst)
+ exe,err:=os.Executable();if err!=nil{return err}
+ script:=filepath.Join(filepath.Dir(exe),"face_template_scan.py")
+ if _,err:=os.Stat(script);err!=nil{return fmt.Errorf("face_template_scan.py is missing next to CAWForge.exe: %w",err)}
+ ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second)
+ defer cancel()
+ args:=[]string{script,"--photo",photoPath,"--template",templatePath,"--output",outPath}
+ cmd:=exec.CommandContext(ctx,"py",append([]string{"-3"},args...)...)
+ logs,err:=cmd.CombinedOutput()
+ if err!=nil{
+  // Python installations without the Windows py launcher are supported.
+  if errors.Is(err,exec.ErrNotFound){
+   cmd=exec.CommandContext(ctx,"python",args...)
+   logs,err=cmd.CombinedOutput()
+  }
+ }
+ if ctx.Err()!=nil{return fmt.Errorf("face scanner timed out: %w",ctx.Err())}
+ if err!=nil{
+  message:=strings.TrimSpace(string(logs))
+  if message==""{message="Install Python 3 plus numpy, Pillow and opencv-python, or check face_template_scan.py."}
+  return fmt.Errorf("face template scan failed: %v: %s",err,message)
+ }
+ return nil
 }
 
 const faceTexturePrompt = `Create an 820x820 photorealistic WWE 2K26 face texture from the imported reference photograph. Preserve the person's real facial proportions, eye placement, nose shape, lips, makeup, natural skin tone, pores and recognizable details. Perfectly frontal, symmetrical alignment, neutral expression, even neutral studio lighting. No hair, no ears, no glasses, no accessories, no dark jawline or chin shadow, no harsh face boundary, no text or background objects. Surround the face with seamlessly blended matching skin texture, maintaining natural realistic pores. Align eyes, nose, mouth, forehead and jaw to the selected in-game face template; prioritize accurate template placement and smooth transitions over stylization. Do not invent or change the person's facial features.`
@@ -429,7 +411,7 @@ func startTexture(){
  templatePath,templateErr:=resolveFaceTextureTemplate(selectedGender,selectedNumber)
  if templateErr!=nil{alert(templateErr.Error());return}
  textureBusy=true
- set(203,"Generating 820 x 820 texture in background...")
+ set(203,"Detecting face and mapping to installed "+selectedGender+strconv.Itoa(selectedNumber)+" template...")
  photo:=imagePath
  go func(){
   home,_:=os.UserHomeDir()
@@ -454,7 +436,7 @@ func startTexture(){
   }
   if err!=nil{traceTexture("Texture error: "+err.Error())}else{traceTexture("Texture saved: "+path);_ = writeFacePrompt(path)}
   matchMu.Lock()
-  if err!=nil{faceTextureStatus="Texture failed: "+err.Error();faceTexturePreviewPath=""}else{faceTextureStatus="Saved: "+path;faceTexturePreviewPath=path}
+  if err!=nil{faceTextureStatus="Texture failed: "+err.Error();faceTexturePreviewPath=""}else{faceTextureStatus="Template-based face scan saved (inspect alignment): "+path;faceTexturePreviewPath=path}
   matchMu.Unlock()
   traceTexture("Posting texture completion event")
   postMessage.Call(hwnd,WM_TEXTURE_DONE,0,0)
@@ -1168,7 +1150,7 @@ func main(){
  ctl("EDIT","",665,625,410,51,30,WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|WS_VSCROLL|ES_READONLY);drawGroup();
  ctl("BUTTON","Import Face Photo",30,305,340,40,217,0);
  ctl("BUTTON","Generate 820 x 820 Face Texture",30,365,340,40,201,0);
- ctl("STATIC","Uses selected F/M template from assets/templates. Face blending is provisional; check UV alignment before game use.",30,645,980,45,203,0);
+ ctl("STATIC","Template-based face detection. Needs Python 3, numpy, Pillow and OpenCV; missing/difficult faces report an error.",30,645,980,45,203,0);
  ctl("STATIC","FACE TEXTURE PREVIEW (320 x 320)",425,110,500,28,204,0);
  ctl("STATIC","",425,150,320,320,205,SS_BITMAP|WS_BORDER);
  ctl("STATIC","Local AI uses the embedded WWE 2K26 master prompt, current template and ComfyUI. Output 820x820. A compatible image-editing workflow is required.",30,495,990,35,206,0);
