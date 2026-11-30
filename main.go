@@ -466,15 +466,20 @@ func proceduralGraphic(kind,description string) (string,error) {
  case strings.Contains(desc,"black"):primary=color.RGBA{24,24,29,255};secondary=color.RGBA{198,198,205,255}
  }
  plaid:=strings.Contains(desc,"plaid")||strings.Contains(desc,"tartan")
- stripes:=strings.Contains(desc,"stripe")||strings.Contains(desc,"pinstripe")
- checker:=strings.Contains(desc,"check")||strings.Contains(desc,"checker")
+ // Patterns must be explicitly requested. Do not silently fall back to
+ // stripes for a plain outfit, logo, or unsupported design prompt.
+ negatedStripes:=strings.Contains(desc,"no stripes")||strings.Contains(desc,"without stripes")||strings.Contains(desc,"no stripe")||strings.Contains(desc,"not striped")||strings.Contains(desc,"not stripes")
+ stripes:=(strings.Contains(desc,"stripe")||strings.Contains(desc,"pinstripe"))&&!negatedStripes
+ checker:=strings.Contains(desc,"checkered")||strings.Contains(desc,"checkerboard")||strings.Contains(desc,"checker")
  star:=strings.Contains(desc,"star")
- if !plaid&&!stripes&&!checker&&!star {stripes=true}
+ plain:=strings.Contains(desc,"plain")||strings.Contains(desc,"solid")||strings.Contains(desc,"no pattern")||strings.Contains(desc,"minimal")
+ if plain || negatedStripes {stripes=false}
+ if !plaid&&!stripes&&!checker&&!star&&!plain {
+  return "",fmt.Errorf("unsupported attire design: specify solid/plain, stripes, plaid, checkered, or stars. This offline pattern generator cannot draw arbitrary clothing from a text prompt")
+ }
  for y:=0;y<height;y++{for x:=0;x<width;x++{
   v:=primary
-  if !transparent{
-   if (x+y)/90%2==0{v=secondary}
-  }
+  // Flat base unless a requested motif is added. No implicit diagonal bands.
   if plaid{
    if x%160<27||y%160<27{v=secondary}
    if x%160<7||y%160<7{v=primary}
@@ -489,9 +494,12 @@ func proceduralGraphic(kind,description string) (string,error) {
    if r<limit{v=secondary}
   }
   if transparent{
-   // Transparent outside a central design field for use as an overlay.
-   margin:=width/20
-   if x<margin||x>=width-margin||y<margin||y>=height-margin {v.A=0}
+   // Plain/solid means a full-color swatch; patterned overlays retain
+   // transparent margins, but a basic solid should not become invisible.
+   if !plain {
+    margin:=width/20
+    if x<margin||x>=width-margin||y<margin||y>=height-margin {v.A=0}
+   }
   }
   img.SetRGBA(x,y,v)
  }}
