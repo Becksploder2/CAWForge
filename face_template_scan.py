@@ -104,6 +104,40 @@ def composite(source, template, source_rect, target_rect):
     return np.clip(result, 0, 255).astype(np.uint8)
 
 
+def read_landmarks(path, shape):
+    """Five explicitly calibrated points, in image-left to image-right order."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    points = np.asarray(data.get("landmarks"), dtype=np.float32)
+    if points.shape != (5, 2) or not np.isfinite(points).all() or (points < 0).any() or (points > 1).any():
+        raise ValueError("landmarks must contain five normalized [x,y] pairs: left eye, right eye, nose, left mouth, right mouth")
+    points *= np.array([shape[1], shape[0]], dtype=np.float32)
+    if points[0,0] >= points[1,0] or points[3,0] >= points[4,0] or points[:2,1].mean() >= points[3:,1].mean():
+        raise ValueError("landmark order is invalid")
+    return points
+
+
+def landmark_composite(source, template, source_points, target_points, target_rect):
+    """Fit actual calibrated facial features, reject inconsistent alignment."""
+    matrix, _ = cv2.estimateAffinePartial2D(source_points, target_points, method=cv2.LMEDS)
+    if matrix is None or not np.isfinite(matrix).all():
+        raise ValueError("Cannot align facial landmarks")
+    projected = cv2.transform(source_points[None,:,:], matrix)[0]
+    error = np.linalg.norm(projected-target_points, axis=1)
+    if error.max() > max(5, target_rect[2]*.075):
+        raise ValueError("Landmark alignment residual too high; recalibrate or use a frontal photo")
+    height, width = template.shape[:2]
+    warped = cv2.warpAffine(source, matrix, (width,height), flags=cv2.INTER_CUBIC)
+    valid = cv2.warpAffine(np.ones(source.shape[:2],np.float32), matrix, (width,height))
+    x,y,w,h = target_rect
+    mask = np.zeros((height,width),np.float32)
+    cv2.ellipse(mask,(x+w//2,y+h//2),(w//2,h//2),0,0,360,1,-1)
+    mask = cv2.GaussianBlur(mask,(0,0),max(3,w*.045))*valid
+    bounded = np.zeros_like(mask)
+    bounded[max(0,y):y+h,max(0,x):x+w] = 1
+    mask *= bounded
+    return np.rint(warped*mask[:,:,None]+template*(1-mask[:,:,None])).clip(0,255).astype(np.uint8)
+
+
 def generate(photo, template_path, output, report=None):
     original = Path(photo).resolve()
     target = Path(template_path).resolve()
@@ -122,7 +156,17 @@ def generate(photo, template_path, output, report=None):
     scaled_target = (round(target_box[0]*SIZE/width), round(target_box[1]*SIZE/height),
                      round(target_box[2]*SIZE/width), round(target_box[3]*SIZE/height))
     scaled_template = cv2.resize(template, (SIZE, SIZE), interpolation=cv2.INTER_AREA)
-    rendered = composite(source, scaled_template, src_box, scaled_target)
+    source_sidecar = original.with_suffix(".landmarks.json")
+    target_info = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.exists() else {}
+    if source_sidecar.exists() and "landmarks" in target_info:
+        source_points = read_landmarks(source_sidecar, source.shape)
+        target_points = read_landmarks(sidecar, scaled_template.shape)
+        rendered = landmark_composite(source, scaled_template, source_points, target_points, scaled_target)
+        mode = "five-point calibrated alignment"
+    elif source_sidecar.exists() or "landmarks" in target_info:
+        raise ValueError("Both source .landmarks.json and template .anchors.json must supply landmarks")
+    else:
+        rendered = composite(source, scaled_template, src_box, scaled_target)
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Do not create a partially written file on failure.
     temporary = destination.with_name(destination.stem + ".tmp.png")
@@ -134,7 +178,7 @@ def generate(photo, template_path, output, report=None):
     result = {"output": str(destination), "source_face_rect": src_box,
               "template_face_rect": scaled_target, "template_mode": mode,
               "size": [SIZE, SIZE],
-              "warning": ("Face-rectangle mapping is not eye/nose/mouth landmark calibration. "
+              "warning": (("Five-point calibration used. " if mode == "five-point calibrated alignment" else "Face-rectangle mapping is not eye/nose/mouth landmark calibration. ") + 
                           "Inspect in WWE 2K26; 3D accessories require separate assets. "
                           "SmartAdapt inference is not enabled.")}
     if report:
