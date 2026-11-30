@@ -274,14 +274,18 @@ func generateTexture(photoPath,outPath,templatePath string)error{
  ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second)
  defer cancel()
  args:=[]string{script,"--photo",photoPath,"--template",templatePath,"--output",outPath}
- cmd:=exec.CommandContext(ctx,"py",append([]string{"-3"},args...)...)
+ localPython:=filepath.Join(filepath.Dir(exe),".face-scan-venv","Scripts","python.exe")
+ var cmd *exec.Cmd
+ if _,e:=os.Stat(localPython);e==nil{
+  cmd=exec.CommandContext(ctx,localPython,args...)
+ }else{
+  cmd=exec.CommandContext(ctx,"py",append([]string{"-3"},args...)...)
+ }
  logs,err:=cmd.CombinedOutput()
- if err!=nil{
-  // Python installations without the Windows py launcher are supported.
-  if errors.Is(err,exec.ErrNotFound){
-   cmd=exec.CommandContext(ctx,"python",args...)
-   logs,err=cmd.CombinedOutput()
-  }
+ if err!=nil && errors.Is(err,exec.ErrNotFound) && cmd.Path!=localPython{
+  // Support Python installations without the Windows py launcher.
+  cmd=exec.CommandContext(ctx,"python",args...)
+  logs,err=cmd.CombinedOutput()
  }
  if ctx.Err()!=nil{return fmt.Errorf("face scanner timed out: %w",ctx.Err())}
  if err!=nil{
