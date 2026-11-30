@@ -249,9 +249,28 @@ func suggestedMorph(photo,reference []float64)map[string]int{
  return out
 }
 func maxInt(a,b int)int{if a>b{return a};return b}
-func generateTexture(photoPath,outPath string)error{
+// resolveFaceTextureTemplate uses the existing F/M selector and installed assets.
+// Never invent a replacement blank UV layout when the selected template is absent.
+func resolveFaceTextureTemplate(g string,n int)(string,error){
+ if g!="F" && g!="M"{return "",fmt.Errorf("choose Male or Female templates first")}
+ if n<1||n>20{return "",fmt.Errorf("template number %d is unsupported",n)}
+ id:=fmt.Sprintf("%s%d",g,n)
+ folder:="Male";if g=="F"{folder="Female"}
+ for _,dir:=range []string{filepath.Join(templateLibraryDir,folder),templateLibraryDir}{
+  for _,ext:=range []string{".png",".jpg",".jpeg"}{
+   p:=filepath.Join(dir,id+ext)
+   if st,err:=os.Stat(p);err==nil&&!st.IsDir(){return p,nil}
+  }
+ }
+ return "",fmt.Errorf("selected face template %s missing from assets/templates/%s; install it or choose another. No texture was generated",id,folder)
+}
+func generateTexture(photoPath,outPath,templatePath string)error{
  imageWorkGate<-struct{}{}
  defer func(){<-imageWorkGate}()
+ t,err:=os.Open(templatePath);if err!=nil{return fmt.Errorf("cannot open selected face template: %w",err)};defer t.Close()
+ base,_,err:=image.Decode(t);if err!=nil{return fmt.Errorf("selected face template is unreadable: %w",err)}
+ tb:=base.Bounds()
+ if tb.Dx()<256||tb.Dy()<256{return fmt.Errorf("selected face template is too small: %dx%d",tb.Dx(),tb.Dy())}
  f,err:=os.Open(photoPath);if err!=nil{return err};defer f.Close()
  im,_,err:=image.Decode(f);if err!=nil{return err}
  b:=im.Bounds();w,h:=b.Dx(),b.Dy()
@@ -274,17 +293,27 @@ func generateTexture(photoPath,outPath string)error{
   r,g,bb,_:=im.At(px,py).RGBA();sr+=uint64(r>>8);sg+=uint64(g>>8);sb+=uint64(bb>>8)
  }
  bg:=color.RGBA{uint8(sr/uint64(len(sample))),uint8(sg/uint64(len(sample))),uint8(sb/uint64(len(sample))),255}
+ // Preserve the installed template's layout as the exported canvas.
+ // Only blend the central facial region; never replace the UV outside it
+ // with a flat sampled-skin fill.
  dst:=image.NewRGBA(image.Rect(0,0,820,820))
+ for y:=0;y<820;y++{for x:=0;x<820;x++{
+  tx:=tb.Min.X+x*tb.Dx()/820;ty:=tb.Min.Y+y*tb.Dy()/820
+  rr,gg,bb0,aa:=base.At(tx,ty).RGBA()
+  dst.SetRGBA(x,y,color.RGBA{uint8(rr>>8),uint8(gg>>8),uint8(bb0>>8),uint8(aa>>8)})
+ }}
  for y:=0;y<820;y++{for x:=0;x<820;x++{
   // Oval excludes outer photographic backdrop; soft edges blend into skin.
   fx:=(float64(x)-106)/608;fy:=(float64(y)-25)/770
   nx:=(fx-0.5)/0.5;ny:=(fy-0.5)/0.5
   radius:=math.Sqrt(nx*nx+ny*ny)
   alpha:=math.Max(0,math.Min(1,(0.88-radius)/0.16))
-  if fx<0||fx>=1||fy<0||fy>=1||alpha<=0{dst.SetRGBA(x,y,bg);continue}
+  if fx<0||fx>=1||fy<0||fy>=1||alpha<=0{continue}
   sx:=x0+int(fx*float64(cropW));sy:=y0+int(fy*float64(cropH))
   r,g,bb,_:=im.At(sx,sy).RGBA()
-  dst.SetRGBA(x,y,color.RGBA{uint8(alpha*float64(r>>8)+(1-alpha)*float64(bg.R)),uint8(alpha*float64(g>>8)+(1-alpha)*float64(bg.G)),uint8(alpha*float64(bb>>8)+(1-alpha)*float64(bg.B)),255})
+  br,bg2,bb2,_:=dst.At(x,y).RGBA()
+  // Keep template UV detail outside the source-face matte.
+  dst.SetRGBA(x,y,color.RGBA{uint8(alpha*float64(r>>8)+(1-alpha)*float64(br>>8)),uint8(alpha*float64(g>>8)+(1-alpha)*float64(bg2>>8)),uint8(alpha*float64(bb>>8)+(1-alpha)*float64(bb2>>8)),255})
  }}
  o,err:=os.Create(outPath);if err!=nil{return err};defer o.Close()
  return png.Encode(o,dst)
@@ -405,23 +434,26 @@ func startTexture(){
  // Avoid synchronous file logging on the UI thread.
  if imagePath==""{alert("Import a reference photograph first.");return}
  if textureBusy{return}
+ selectedGender,selectedNumber:=gender,template
+ templatePath,templateErr:=resolveFaceTextureTemplate(selectedGender,selectedNumber)
+ if templateErr!=nil{alert(templateErr.Error());return}
  textureBusy=true
  set(203,"Generating 820 x 820 texture in background...")
  photo:=imagePath
  go func(){
   home,_:=os.UserHomeDir()
   if home==""{home=os.TempDir()}
-  filename:=strings.TrimSuffix(filepath.Base(photo),filepath.Ext(photo))+"_face_texture_820.png"
+  filename:=strings.TrimSuffix(filepath.Base(photo),filepath.Ext(photo))+"_"+selectedGender+strconv.Itoa(selectedNumber)+"_face_texture_820.png"
   // Documents may be redirected to OneDrive or unavailable on some machines.
   // Try user-controlled folders before treating a valid texture as a failed export.
   dirs:=[]string{filepath.Join(home,"Documents","CAWForge","FaceTextures"),filepath.Join(home,"Pictures","CAWForge","FaceTextures"),filepath.Join(home,"CAWForge","FaceTextures")}
   var path string
   var err error
-  traceTexture("Standard texture generation started: "+photo)
+  traceTexture("Template-backed texture generation: "+photo+" / "+templatePath)
   for _,dir:=range dirs{
    if e:=os.MkdirAll(dir,0755);e!=nil{err=e;traceTexture("Output folder unavailable: "+dir+": "+e.Error());continue}
    candidate:=filepath.Join(dir,filename)
-   if e:=generateTexture(photo,candidate);e!=nil{
+   if e:=generateTexture(photo,candidate,templatePath);e!=nil{
     err=e;traceTexture("Texture output failed: "+candidate+": "+e.Error())
     // Input decoding/geometry errors cannot be fixed by changing folders.
     if _,statErr:=os.Stat(candidate);statErr==nil{_ = os.Remove(candidate)}
@@ -1145,7 +1177,7 @@ func main(){
  ctl("EDIT","",665,625,410,51,30,WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|WS_VSCROLL|ES_READONLY);drawGroup();
  ctl("BUTTON","Import Face Photo",30,305,340,40,217,0);
  ctl("BUTTON","Generate 820 x 820 Face Texture",30,365,340,40,201,0);
- ctl("STATIC","Centered front-facing photo recommended. Texture is a provisional crop with feathered edges; not a verified game UV layout.",30,645,980,45,203,0);
+ ctl("STATIC","Uses selected F/M template from assets/templates. Face blending is provisional; check UV alignment before game use.",30,645,980,45,203,0);
  ctl("STATIC","FACE TEXTURE PREVIEW (320 x 320)",425,110,500,28,204,0);
  ctl("STATIC","",425,150,320,320,205,SS_BITMAP|WS_BORDER);
  ctl("STATIC","Local AI uses the embedded WWE 2K26 master prompt, current template and ComfyUI. Output 820x820. A compatible image-editing workflow is required.",30,495,990,35,206,0);
