@@ -5,10 +5,12 @@ on:
     branches: [main, experiment/smartadapt-face-scan-trial]
     paths:
       - 'main.go'
+      - 'face_template_scan.py'
+      - 'test_face_template_scan.py'
       - 'qwen_backend.py'
       - 'qwen_face_config.example.json'
       - 'test_qwen_backend.py'
-      - 'neutral_face_reference.py'
+      - 'neutral_face_reference.py','face_template_scan.py'
       - 'test_neutral_face_reference.py'
       - 'go.mod'
       - 'go.sum'
@@ -40,8 +42,8 @@ jobs:
       - name: Verify Qwen backend regression tests
         shell: pwsh
         run: |
-          python -m pip install Pillow
-          python -m unittest -v test_qwen_backend test_neutral_face_reference
+          python -m pip install Pillow numpy opencv-python-headless
+          python -m unittest -v test_qwen_backend test_neutral_face_reference test_face_template_scan
       - name: Stage app and preserve template folders
         shell: pwsh
         run: |
@@ -51,7 +53,7 @@ jobs:
           foreach ($file in @('viewer.html','ai_behavior_studio.html','WWE_2K26_Master_Prompt.txt','local-engine.exe','qwen_backend.py','qwen_face_config.example.json','neutral_face_reference.py')) {
             if (Test-Path $file) { Copy-Item $file dist/CAWForge/ }
           }
-          Write-Host 'Template packs are optional; users can add them to assets/templates locally.'
+          Write-Host 'Use installed F/M face templates. Python3, Pillow, numpy, OpenCV required on target PC.'
       - name: Upload test ZIP (not a public release)
         uses: actions/upload-artifact@v5
         with:
