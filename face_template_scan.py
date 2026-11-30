@@ -1,0 +1,163 @@
+"""CAWForge template-locked face compositor.
+
+Uses OpenCV face detection, optional template anchor metadata, and a masked
+affine warp. No generative AI or hallucinated facial details. A failed scan
+never falls back to a centered oval or fabricates a UV layout.
+Dependencies: numpy, opencv-python-headless (or opencv-python), Pillow.
+"""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+
+SIZE = 820
+MAX_PIXELS = 35_000_000
+
+
+def load_rgb(path):
+    with Image.open(path) as src:
+        if src.width * src.height > MAX_PIXELS:
+            raise ValueError("image exceeds 35 megapixels")
+        return np.asarray(ImageOps.exif_transpose(src).convert("RGB")).copy()
+
+
+def detect_face(image, *, cascade=None):
+    cascade = cascade or cv2.CascadeClassifier(
+        str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"))
+    if cascade.empty():
+        raise RuntimeError("OpenCV face detector is unavailable")
+    grey = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    # Equalize luminance for detection only; do not alter original skin pixels.
+    candidates = cascade.detectMultiScale(
+        cv2.equalizeHist(grey), scaleFactor=1.08, minNeighbors=5,
+        minSize=(max(24, image.shape[1] // 60), max(24, image.shape[0] // 60)))
+    if len(candidates) == 0:
+        raise ValueError("No face detected in source photograph. Use a clear frontal photo.")
+    # Select largest face, not image center. Prevent near-tied group photos
+    # from silently picking the wrong person.
+    faces = sorted((tuple(int(v) for v in face) for face in candidates),
+                   key=lambda f: f[2] * f[3], reverse=True)
+    if len(faces) > 1 and faces[1][2] * faces[1][3] > faces[0][2] * faces[0][3] * 0.6:
+        raise ValueError("Multiple faces detected. Crop/select the intended person.")
+    x, y, w, h = faces[0]
+    if min(w, h) < 90:
+        raise ValueError("Detected face is too small for detailed texture generation")
+    return (x, y, w, h)
+
+
+def parse_anchors(path, template_shape):
+    """Accept calibrated target face rectangle as normalized 0..1 values."""
+    info = json.loads(Path(path).read_text(encoding="utf-8"))
+    box = info.get("face_rect")
+    if not isinstance(box, list) or len(box) != 4:
+        raise ValueError("Template sidecar needs face_rect [x,y,width,height]")
+    if any(not isinstance(v, (int, float)) or not np.isfinite(v) for v in box):
+        raise ValueError("Invalid face_rect coordinates")
+    x, y, w, h = map(float, box)
+    if x < 0 or y < 0 or w <= 0 or h <= 0 or x+w > 1 or y+h > 1:
+        raise ValueError("face_rect must fit within normalized 0..1 template")
+    height, width = template_shape[:2]
+    return (round(x*width), round(y*height), round(w*width), round(h*height))
+
+
+def locate_target(template, template_path):
+    sidecar = Path(template_path).with_suffix(".anchors.json")
+    if sidecar.exists():
+        return parse_anchors(sidecar, template.shape), "calibrated sidecar"
+    try:
+        return detect_face(template), "detected template face"
+    except ValueError as exc:
+        raise ValueError(
+            "Selected template has no detectable frontal face. "
+            "For a flattened UV map, add TEMPLATE.anchors.json with calibrated "
+            'face_rect [x,y,width,height] (0..1). No output produced.') from exc
+
+
+def composite(source, template, source_rect, target_rect):
+    """Map detected source facial region into template, retaining external UV pixels."""
+    sx, sy, sw, sh = source_rect
+    tx, ty, tw, th = target_rect
+    if min(sw, sh, tw, th) < 48:
+        raise ValueError("Face region insufficient for high-quality alignment")
+    # Use the face bounding geometry rather than assuming the source face
+    # occupies the center of the original photograph.
+    scale_x, scale_y = tw/sw, th/sh
+    transform = np.float32([[scale_x, 0, tx - sx*scale_x],
+                            [0, scale_y, ty - sy*scale_y]])
+    height, width = template.shape[:2]
+    warped = cv2.warpAffine(source, transform, (width, height),
+                            flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101)
+    mask = np.zeros((height, width), dtype=np.float32)
+    cx, cy = tx+tw/2, ty+th/2
+    cv2.ellipse(mask, (round(cx), round(cy)),
+                (max(1, round(tw*.49)), max(1, round(th*.50))),
+                0, 0, 360, 1, -1)
+    mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=max(3,tw*.065),
+                            sigmaY=max(3,th*.065))
+    # Keep UV template pixel data elsewhere untouched.
+    result = (warped.astype(np.float32)*mask[:,:,None] +
+              template.astype(np.float32)*(1-mask[:,:,None]))
+    return np.clip(result, 0, 255).astype(np.uint8)
+
+
+def generate(photo, template_path, output, report=None):
+    original = Path(photo).resolve()
+    target = Path(template_path).resolve()
+    destination = Path(output).resolve()
+    sidecar = Path(template_path).with_suffix(".anchors.json").resolve()
+    if destination in (original, target, sidecar):
+        raise ValueError("Output must not overwrite original photo, template, or calibration")
+    source = load_rgb(original)
+    template = load_rgb(target)
+    if template.shape[0] < 256 or template.shape[1] < 256:
+        raise ValueError("Selected template is too small")
+    src_box = detect_face(source)
+    target_box, mode = locate_target(template, target)
+    # Work at fixed WWE export dimensions; source/template geometries scaled.
+    height, width = template.shape[:2]
+    scaled_target = (round(target_box[0]*SIZE/width), round(target_box[1]*SIZE/height),
+                     round(target_box[2]*SIZE/width), round(target_box[3]*SIZE/height))
+    scaled_template = cv2.resize(template, (SIZE, SIZE), interpolation=cv2.INTER_AREA)
+    rendered = composite(source, scaled_template, src_box, scaled_target)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    # Do not create a partially written file on failure.
+    temporary = destination.with_name(destination.stem + ".tmp.png")
+    try:
+        Image.fromarray(rendered).save(temporary, "PNG")
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    result = {"output": str(destination), "source_face_rect": src_box,
+              "template_face_rect": scaled_target, "template_mode": mode,
+              "size": [SIZE, SIZE],
+              "warning": ("Face-rectangle mapping is not eye/nose/mouth landmark calibration. "
+                          "Inspect in WWE 2K26; 3D accessories require separate assets. "
+                          "SmartAdapt inference is not enabled.")}
+    if report:
+        report_path = Path(report).resolve()
+        if report_path in (original, target, sidecar, destination):
+            raise ValueError("Report path conflicts with an input or output")
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--photo", required=True)
+    parser.add_argument("--template", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--report")
+    args = parser.parse_args()
+    try:
+        print(json.dumps(generate(args.photo, args.template, args.output, args.report)))
+    except (ValueError, RuntimeError, OSError, cv2.error) as exc:
+        parser.exit(1, "Face scan failed: " + str(exc) + "\n")
+
+
+if __name__ == "__main__":
+    main()
