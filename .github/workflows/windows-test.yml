@@ -5,7 +5,8 @@ on:
     branches: [main, experiment/smartadapt-face-scan-trial]
     paths:
       - 'main.go'
-      - 'face_template_scan.py'
+      - 'face_template_scan.py','setup_face_scanner.ps1'
+      - 'setup_face_scanner.ps1'
       - 'test_face_template_scan.py'
       - 'qwen_backend.py'
       - 'qwen_face_config.example.json'
