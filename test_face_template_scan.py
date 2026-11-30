@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 import numpy as np
 from PIL import Image
 from face_template_scan import composite, parse_anchors, generate
@@ -40,6 +41,23 @@ class FaceTemplateScanTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"No face detected"):
                 generate(src,tmpl,out)
             self.assertFalse(out.exists())
+
+    def test_end_to_end_with_detected_source_and_template_faces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            src, tmpl, out = folder/"source.png", folder/"F10.png", folder/"output.png"
+            photo = np.full((700, 900, 3), 28, dtype=np.uint8)
+            photo[60:360, 70:370] = [200, 105, 85]
+            Image.fromarray(photo).save(src)
+            Image.new("RGB", (820,820), (95, 95, 95)).save(tmpl)
+            with patch("face_template_scan.detect_face",
+                       side_effect=[(70,60,300,300),(230,180,350,400)]):
+                result = generate(src,tmpl,out)
+            self.assertEqual(result["size"], [820,820])
+            with Image.open(out) as image:
+                self.assertEqual(image.size, (820,820))
+                self.assertEqual(image.getpixel((0,0)), (95,95,95))
+                self.assertGreater(image.getpixel((405,380))[0], 125)
 
     def test_refuses_overwrite_source(self):
         with tempfile.TemporaryDirectory() as folder:
