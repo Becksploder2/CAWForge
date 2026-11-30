@@ -284,15 +284,6 @@ func generateTexture(photoPath,outPath,templatePath string)error{
  x0:=cx-cropW/2;y0:=cy-cropH/2
  if x0<b.Min.X{x0=b.Min.X};if y0<b.Min.Y{y0=b.Min.Y}
  if x0+cropW>b.Max.X{x0=b.Max.X-cropW};if y0+cropH>b.Max.Y{y0=b.Max.Y-cropH}
- // Sample skin-color candidates from the crop instead of the full photo.
- // Clamping prevents malformed/out-of-bounds sampling on unusual aspect ratios.
- sample:=[]image.Point{{x0+cropW*35/100,y0+cropH*48/100},{x0+cropW*65/100,y0+cropH*48/100},{x0+cropW/2,y0+cropH*63/100}}
- var sr,sg,sb uint64
- for _,p:=range sample{
-  px:=maxInt(b.Min.X,minInt(b.Max.X-1,p.X));py:=maxInt(b.Min.Y,minInt(b.Max.Y-1,p.Y))
-  r,g,bb,_:=im.At(px,py).RGBA();sr+=uint64(r>>8);sg+=uint64(g>>8);sb+=uint64(bb>>8)
- }
- bg:=color.RGBA{uint8(sr/uint64(len(sample))),uint8(sg/uint64(len(sample))),uint8(sb/uint64(len(sample))),255}
  // Preserve the installed template's layout as the exported canvas.
  // Only blend the central facial region; never replace the UV outside it
  // with a flat sampled-skin fill.
