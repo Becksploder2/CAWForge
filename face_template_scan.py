@@ -25,9 +25,27 @@ def load_rgb(path):
         return np.asarray(ImageOps.exif_transpose(src).convert("RGB")).copy()
 
 
+def _create_face_detector():
+    """Report missing OpenCV native features rather than an AttributeError."""
+    classifier = getattr(cv2, "CascadeClassifier", None)
+    if classifier is None:
+        raise RuntimeError(
+            "OpenCV face detector is unavailable: cv2.CascadeClassifier is missing. "
+            "Check for a local cv2.py/cv2 directory shadowing OpenCV and reinstall "
+            "opencv-python-headless in the active Python environment.")
+    data = getattr(cv2, "data", None)
+    cascade_dir = getattr(data, "haarcascades", None)
+    if not cascade_dir:
+        raise RuntimeError("OpenCV Haar cascade data directory is unavailable")
+    cascade = classifier(str(Path(cascade_dir) / "haarcascade_frontalface_default.xml"))
+    if cascade.empty():
+        raise RuntimeError("OpenCV frontal-face cascade XML could not be loaded")
+    return cascade
+
+
 def detect_face(image, *, cascade=None):
-    cascade = cascade or cv2.CascadeClassifier(
-        str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"))
+    if cascade is None:
+        cascade = _create_face_detector()
     if cascade.empty():
         raise RuntimeError("OpenCV face detector is unavailable")
     grey = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
