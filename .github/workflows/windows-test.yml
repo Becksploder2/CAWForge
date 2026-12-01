@@ -44,6 +44,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install Pillow numpy opencv-python-headless
+          python -c "import cv2; print('OpenCV module path:', getattr(cv2, '__file__', 'missing')); print('OpenCV version:', getattr(cv2, '__version__', 'missing')); print('Has CascadeClassifier:', hasattr(cv2, 'CascadeClassifier')); assert hasattr(cv2, 'CascadeClassifier'), 'OpenCV installation is incomplete or shadowed'"
           python -m unittest -v test_qwen_backend test_neutral_face_reference test_face_template_scan
       - name: Stage app and preserve template folders
         shell: pwsh
