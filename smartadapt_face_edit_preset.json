@@ -1,0 +1,19 @@
+{
+  "feature": "SmartAdapt Face Edit",
+  "status": "specification_only_backend_not_connected",
+  "enabled": false,
+  "prompt": "Add subtle freckles, dark eyeliner, and a small eyebrow scar.",
+  "strength": 0.3,
+  "preserve_identity": true,
+  "requires_source_photo": true,
+  "requires_genuine_image_edit_backend": true,
+  "fail_closed_without_backend": true,
+  "output": {
+    "pixel_size": [
+      820,
+      820
+    ],
+    "format": "png",
+    "must_preserve_original": true
+  }
+}
