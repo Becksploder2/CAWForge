@@ -5,6 +5,8 @@ on:
     branches: [main, experiment/smartadapt-face-scan-trial]
     paths:
       - 'main.go'
+      - 'template_export_test.go'
+      - 'smartadapt_face_edit_preset.json'
       - 'face_template_scan.py'
       - 'setup_face_scanner.ps1'
       - 'test_face_template_scan.py'
@@ -29,6 +31,9 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.23.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
       - name: Validate source and assets
         shell: pwsh
         run: |
@@ -40,12 +45,27 @@ jobs:
           $env:GOARCH='amd64'
           $env:CGO_ENABLED='0'
           go build -ldflags="-H windowsgui" -o CAWForge_Studio_Windows.exe main.go
+      - name: Verify no-photo export using Go unit tests
+        shell: pwsh
+        run: |
+          go test -v main.go template_export_test.go
+      - name: Create isolated face-scanner Python environment
+        shell: pwsh
+        run: |
+          python -m venv .ci-face-venv
+          $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
+          & $python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed' }
+          & $python -m pip install --no-cache-dir Pillow numpy opencv-python-headless
+          if ($LASTEXITCODE -ne 0) { throw 'Face scanner dependency installation failed' }
+          & $python -c "import cv2,sys; print('Python',sys.executable); print('cv2',getattr(cv2,'__file__',None)); print('version',getattr(cv2,'__version__',None)); assert callable(getattr(cv2,'CascadeClassifier',None)), 'Incomplete OpenCV installation or conflicting cv2 namespace'; print('OpenCV detector available')"
+          if ($LASTEXITCODE -ne 0) { throw 'OpenCV detector smoke test failed' }
       - name: Verify Qwen and template scan regression tests
         shell: pwsh
         run: |
-          python -m pip install Pillow numpy opencv-python-headless
-          python -c "import cv2; print('OpenCV module path:', getattr(cv2, '__file__', 'missing')); print('OpenCV version:', getattr(cv2, '__version__', 'missing')); print('Has CascadeClassifier:', hasattr(cv2, 'CascadeClassifier')); assert hasattr(cv2, 'CascadeClassifier'), 'OpenCV installation is incomplete or shadowed'"
-          python -m unittest -v test_qwen_backend test_neutral_face_reference test_face_template_scan
+          $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
+          & $python -m unittest -v test_qwen_backend test_neutral_face_reference test_face_template_scan
+          if ($LASTEXITCODE -ne 0) { throw 'Python regression tests failed' }
       - name: Stage app and preserve template folders
         shell: pwsh
         run: |
