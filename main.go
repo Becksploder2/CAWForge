@@ -146,12 +146,14 @@ var aiOutput string
 const WM_TEXTURE_DONE=0x8004
 const WM_TEXTURE_PREVIEW_READY=0x8008
 const WM_TEXTURE_PROGRESS=0x800B
+const PBM_SETPOS=0x0402
 const WM_EXPORT_DONE=0x8009
 var exportStatus string
 var texturePreviewResult struct{path string;err string}
 var texturePreviewSequence uint64
 var textureProgressStatus string
 var textureProgressPath string
+var textureProgressPercent int
 type textureProgressEvent struct{
  Stage string `json:"stage"`
  Percent int `json:"percent"`
@@ -292,6 +294,7 @@ func watchTextureProgress(folder string, stop <-chan struct{}, done chan<- struc
   matchMu.Lock()
   textureProgressStatus=fmt.Sprintf("%d%% — %s",event.Percent,event.Stage)
   textureProgressPath=event.Preview
+  textureProgressPercent=event.Percent
   matchMu.Unlock()
   postMessage.Call(hwnd,WM_TEXTURE_PROGRESS,0,0)
  }
@@ -463,6 +466,7 @@ func startTexture(){
  templatePath,templateErr:=resolveFaceTextureTemplate(selectedGender,selectedNumber)
  if templateErr!=nil{alert(templateErr.Error());return}
  textureBusy=true
+ send.Call(ctrls[219],PBM_SETPOS,0,0)
  set(203,"Detecting face and mapping to installed "+selectedGender+strconv.Itoa(selectedNumber)+" template...")
  photo:=imagePath
  go func(){
@@ -528,6 +532,7 @@ func startTemplateOnly(){
  selectedPath,err:=resolveFaceTextureTemplate(selectedGender,selectedNumber)
  if err!=nil{alert(err.Error());return}
  textureBusy=true
+ send.Call(ctrls[219],PBM_SETPOS,0,0)
  set(203,"Exporting selected template without a photo...")
  go func(){
   home,_:=os.UserHomeDir();if home==""{home=os.TempDir()}
@@ -659,7 +664,7 @@ func switchTab(n int){
  }
  for i:=0;i<12;i++{if v:=ctrls[50+i];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==0)))}}
  for i:=0;i<8;i++{for _,id:=range []int{100+i,110+i,120+i}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==0)))}}}
- for _,id:=range []int{201,203,204,205,206,208,209,210,211,212,213,214,215,216,217,218}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==1)))}}
+ for _,id:=range []int{201,203,204,205,206,208,209,210,211,212,213,214,215,216,217,218,219}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==1)))}}
  for _,id:=range []int{301,302,303,304,305,306,307}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==2)))}}
 }
 
@@ -1038,12 +1043,12 @@ case WM_EXPORT_DONE:
  matchMu.Lock();status:=exportStatus;matchMu.Unlock()
  morphExportBusy=false;set(25,status);return 0
 case WM_TEXTURE_PROGRESS:
- matchMu.Lock();status,path:=textureProgressStatus,textureProgressPath;matchMu.Unlock()
- if textureBusy{set(203,status);if path!=""{showTexturePreview(path)}}
+ matchMu.Lock();status,path,percent:=textureProgressStatus,textureProgressPath,textureProgressPercent;matchMu.Unlock()
+ if textureBusy{set(203,status);send.Call(ctrls[219],PBM_SETPOS,uintptr(percent),0);if path!=""{showTexturePreview(path)}}
  return 0
 case WM_TEXTURE_PREVIEW_READY:applyTexturePreview();return 0
 case WM_TEXTURE_DONE:
- matchMu.Lock();status,path:=faceTextureStatus,faceTexturePreviewPath;matchMu.Unlock();textureBusy=false;set(203,status);if path!=""{showTexturePreview(path)};return 0
+ matchMu.Lock();status,path:=faceTextureStatus,faceTexturePreviewPath;matchMu.Unlock();textureBusy=false;set(203,status);if path!=""{send.Call(ctrls[219],PBM_SETPOS,100,0);showTexturePreview(path)};return 0
 case WM_CAL_DONE:
  calMu.Lock();message:=calibrationMessage;calMu.Unlock();calibrationRunning=false;set(41,message);if imagePath!=""{matchPhoto()};return 0
 case WM_PICKER_DONE:
@@ -1268,6 +1273,7 @@ func main(){
  ctl("BUTTON","Import Face Photo",30,305,340,40,217,0);
  ctl("BUTTON","Generate 820 x 820 Face Texture",30,365,340,40,201,0);
  ctl("BUTTON","Export Selected Template (No Photo)",30,695,340,38,218,0);
+ ctl("msctls_progress32","",30,740,340,20,219,0);
  ctl("STATIC","Template-based face detection. Needs Python 3, numpy, Pillow and OpenCV; missing/difficult faces report an error.",30,645,980,45,203,0);
  ctl("STATIC","LIVE FACE TEXTURE PREVIEW (320 x 320)",425,110,500,28,204,0);
  ctl("STATIC","",425,150,320,320,205,SS_BITMAP|WS_BORDER);
