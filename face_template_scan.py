@@ -9,6 +9,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import os
 
 import cv2
 import numpy as np
@@ -16,6 +17,34 @@ from PIL import Image, ImageOps
 
 SIZE = 820
 MAX_PIXELS = 35_000_000
+
+
+def emit_progress(progress_dir, stage, percent, image=None, rect=None):
+    """Publish an actual completed processing stage, atomically, for the live viewer.
+
+    No timer-driven or fabricated progress values: percentages describe
+    completed pipeline stages, not elapsed time.
+    """
+    if progress_dir is None:
+        return
+    folder = Path(progress_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    event = {"stage": stage, "percent": int(percent)}
+    if image is not None:
+        picture = np.ascontiguousarray(image)
+        if rect is not None:
+            picture = picture.copy()
+            x, y, w, h = [int(v) for v in rect]
+            cv2.rectangle(picture, (x, y), (x+w, y+h), (255, 190, 40), 3)
+        filename = f"stage_{int(percent):03d}.png"
+        temp_image = folder / (filename + ".tmp.png")
+        Image.fromarray(picture).save(temp_image, format="PNG")
+        os.replace(temp_image, folder / filename)
+        event["preview"] = str((folder / filename).resolve())
+    state = folder / "progress.json"
+    tmp_state = folder / "progress.json.tmp"
+    tmp_state.write_text(json.dumps(event), encoding="utf-8")
+    os.replace(tmp_state, state)
 
 
 def load_rgb(path):
@@ -156,7 +185,7 @@ def landmark_composite(source, template, source_points, target_points, target_re
     return np.rint(warped*mask[:,:,None]+template*(1-mask[:,:,None])).clip(0,255).astype(np.uint8)
 
 
-def generate(photo, template_path, output, report=None):
+def generate(photo, template_path, output, report=None, progress_dir=None):
     original = Path(photo).resolve()
     target = Path(template_path).resolve()
     destination = Path(output).resolve()
@@ -168,7 +197,9 @@ def generate(photo, template_path, output, report=None):
     if template.shape[0] < 256 or template.shape[1] < 256:
         raise ValueError("Selected template is too small")
     src_box = detect_face(source)
+    emit_progress(progress_dir, "Source face detected", 20, source, src_box)
     target_box, mode = locate_target(template, target)
+    emit_progress(progress_dir, "Selected template loaded and inspected", 40, template, target_box)
     # Work at fixed WWE export dimensions; source/template geometries scaled.
     height, width = template.shape[:2]
     scaled_target = (round(target_box[0]*SIZE/width), round(target_box[1]*SIZE/height),
@@ -185,12 +216,14 @@ def generate(photo, template_path, output, report=None):
         raise ValueError("Both source .landmarks.json and template .anchors.json must supply landmarks")
     else:
         rendered = composite(source, scaled_template, src_box, scaled_target)
+    emit_progress(progress_dir, "Face aligned and blended onto template", 80, rendered)
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Do not create a partially written file on failure.
     temporary = destination.with_name(destination.stem + ".tmp.png")
     try:
         Image.fromarray(rendered).save(temporary, "PNG")
         temporary.replace(destination)
+        emit_progress(progress_dir, "820 x 820 face texture exported", 100, rendered)
     finally:
         temporary.unlink(missing_ok=True)
     result = {"output": str(destination), "source_face_rect": src_box,
@@ -214,9 +247,10 @@ def main():
     parser.add_argument("--template", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--report")
+    parser.add_argument("--progress-dir", help="Optional live stage previews for CAWForge GUI")
     args = parser.parse_args()
     try:
-        print(json.dumps(generate(args.photo, args.template, args.output, args.report)))
+        print(json.dumps(generate(args.photo, args.template, args.output, args.report, args.progress_dir)))
     except (ValueError, RuntimeError, OSError, cv2.error) as exc:
         parser.exit(1, "Face scan failed: " + str(exc) + "\n")
 
