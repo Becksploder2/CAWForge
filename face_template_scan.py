@@ -32,10 +32,19 @@ def emit_progress(progress_dir, stage, percent, image=None, rect=None):
     event = {"stage": stage, "percent": int(percent)}
     if image is not None:
         picture = np.ascontiguousarray(image)
+        # Stage screenshots are previews, not duplicate full-resolution input
+        # photos. Limit preview encoding cost and memory for 35-MP sources.
+        height, width = picture.shape[:2]
+        scale = min(1.0, 820.0 / max(height, width))
+        if scale < 1.0:
+            picture = cv2.resize(picture, (max(1, round(width*scale)),
+                                           max(1, round(height*scale))),
+                                 interpolation=cv2.INTER_AREA)
         if rect is not None:
             picture = picture.copy()
-            x, y, w, h = [int(v) for v in rect]
-            cv2.rectangle(picture, (x, y), (x+w, y+h), (255, 190, 40), 3)
+            x, y, w, h = [round(float(v)*scale) for v in rect]
+            cv2.rectangle(picture, (x, y), (x+w, y+h), (255, 190, 40),
+                          max(1, round(3*scale)))
         filename = f"stage_{int(percent):03d}.png"
         temp_image = folder / (filename + ".tmp.png")
         Image.fromarray(picture).save(temp_image, format="PNG")
