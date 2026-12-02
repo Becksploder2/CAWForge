@@ -63,7 +63,7 @@ jobs:
           $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
           & $python -m pip install --upgrade pip
           if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed' }
-          & $python -m pip install --no-cache-dir Pillow numpy opencv-python-headless
+          & $python -m pip install --no-cache-dir 'Pillow>=10,<14' 'numpy>=1.24,<2.3' 'opencv-python-headless==4.11.0.86'
           if ($LASTEXITCODE -ne 0) { throw 'Face scanner dependency installation failed' }
           & $python -c "import cv2,sys; print('Python',sys.executable); print('cv2',getattr(cv2,'__file__',None)); print('version',getattr(cv2,'__version__',None)); assert callable(getattr(cv2,'CascadeClassifier',None)), 'Incomplete OpenCV installation or conflicting cv2 namespace'; print('OpenCV detector available')"
           if ($LASTEXITCODE -ne 0) { throw 'OpenCV detector smoke test failed' }
