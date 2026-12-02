@@ -48,3 +48,37 @@ func TestNoPhotoExportDoesNotOverwriteSource(t *testing.T){
  f.Close()
  if err:=exportTemplateOnly(source,source);err==nil{t.Fatal("source overwrite was allowed")}
 }
+
+
+func TestCustomUVTemplateOverridesInstalledSelection(t *testing.T){
+ dir:=t.TempDir()
+ custom:=filepath.Join(dir,"wwe_uv.png")
+ f,err:=os.Create(custom);if err!=nil{t.Fatal(err)}
+ if err:=png.Encode(f,image.NewRGBA(image.Rect(0,0,820,820)));err!=nil{t.Fatal(err)}
+ f.Close()
+ original:=customFaceScanTemplate
+ defer func(){customFaceScanTemplate=original}()
+ customFaceScanTemplate=custom
+ resolved,err:=resolveFaceTextureTemplate("F",10)
+ if err!=nil{t.Fatal(err)}
+ if resolved!=custom{t.Fatalf("used %s instead of uploaded UV map",resolved)}
+}
+
+func TestCustomUVTemplateInvalidDoesNotFallback(t *testing.T){
+ dir:=t.TempDir()
+ custom:=filepath.Join(dir,"invalid.png")
+ if err:=os.WriteFile(custom,[]byte("not an image"),0600);err!=nil{t.Fatal(err)}
+ original:=customFaceScanTemplate
+ defer func(){customFaceScanTemplate=original}()
+ customFaceScanTemplate=custom
+ if _,err:=resolveFaceTextureTemplate("F",10);err==nil{t.Fatal("silently fell back to installed generic template")}
+}
+
+func TestCustomUVTemplateDimensionsValidated(t *testing.T){
+ dir:=t.TempDir()
+ p:=filepath.Join(dir,"tiny.png")
+ f,err:=os.Create(p);if err!=nil{t.Fatal(err)}
+ if err:=png.Encode(f,image.NewRGBA(image.Rect(0,0,90,90)));err!=nil{t.Fatal(err)}
+ f.Close()
+ if err:=validateCustomScanTemplate(p);err==nil{t.Fatal("accepted an undersized scan template")}
+}
