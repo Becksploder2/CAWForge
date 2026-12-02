@@ -14,8 +14,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Virtual environment creation failed.' }
 $python = Join-Path $PSScriptRoot '.face-scan-venv\Scripts\python.exe'
 & $python -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw 'pip update failed.' }
-& $python -m pip install 'numpy>=1.24' 'Pillow>=10' 'opencv-python-headless>=4.8'
+& $python -m pip install 'numpy>=1.24,<2.3' 'Pillow>=10,<14' 'opencv-python-headless==4.11.0.86'
 if ($LASTEXITCODE -ne 0) { throw 'Face-scanner dependency installation failed.' }
-& $python -c 'import numpy, PIL, cv2; print("CAWForge face scanner ready")'
+& $python -c 'import numpy, PIL, cv2; assert callable(getattr(cv2, "CascadeClassifier", None)), "OpenCV CascadeClassifier unavailable"; print("CAWForge face scanner ready:", cv2.__version__)'
 if ($LASTEXITCODE -ne 0) { throw 'Face-scanner import test failed.' }
 Write-Host 'Face Scanner is ready. Launch CAWForge and select an installed template.' -ForegroundColor Green
