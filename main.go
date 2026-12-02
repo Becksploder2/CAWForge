@@ -11,6 +11,7 @@ import (
  "unsafe"
  "runtime"
  "sync"
+ "sync/atomic"
  "io"
  "image"
  "image/draw"
@@ -144,9 +145,18 @@ var aiResult string
 var aiOutput string
 const WM_TEXTURE_DONE=0x8004
 const WM_TEXTURE_PREVIEW_READY=0x8008
+const WM_TEXTURE_PROGRESS=0x800B
 const WM_EXPORT_DONE=0x8009
 var exportStatus string
 var texturePreviewResult struct{path string;err string}
+var texturePreviewSequence uint64
+var textureProgressStatus string
+var textureProgressPath string
+type textureProgressEvent struct{
+ Stage string `json:"stage"`
+ Percent int `json:"percent"`
+ Preview string `json:"preview"`
+}
 const SS_BITMAP=0x0000000E
 const STM_SETIMAGE=0x0172
 const IMAGE_BITMAP=0
@@ -267,13 +277,40 @@ func resolveFaceTextureTemplate(g string,n int)(string,error){
 // Face Texture Studio always uses the installed selected F/M face template.
 // The scanner rejects missing/detector-incompatible templates instead of
 // producing a center-cropped oval masquerading as a successful face texture.
-func generateTexture(photoPath,outPath,templatePath string)error{
+// Monitor actual Python pipeline milestones, not artificial timer percentages.
+// The Python scanner writes atomic JSON and stage PNGs after each completed step.
+func watchTextureProgress(folder string, stop <-chan struct{}, done chan<- struct{}){
+ defer close(done)
+ last:=-1
+ check:=func(){
+  raw,err:=os.ReadFile(filepath.Join(folder,"progress.json"));if err!=nil{return}
+  var event textureProgressEvent
+  if json.Unmarshal(raw,&event)!=nil{return}
+  if event.Percent<0||event.Percent>100||event.Percent==last||event.Stage==""{return}
+  if event.Preview!=""{if _,err:=os.Stat(event.Preview);err!=nil{return}}
+  last=event.Percent
+  matchMu.Lock()
+  textureProgressStatus=fmt.Sprintf("%d%% — %s",event.Percent,event.Stage)
+  textureProgressPath=event.Preview
+  matchMu.Unlock()
+  postMessage.Call(hwnd,WM_TEXTURE_PROGRESS,0,0)
+ }
+ ticker:=time.NewTicker(175*time.Millisecond)
+ defer ticker.Stop()
+ for {
+  select{
+  case <-stop:check();return
+  case <-ticker.C:check()
+  }
+ }
+}
+func generateTexture(photoPath,outPath,templatePath,progressDir string)error{
  exe,err:=os.Executable();if err!=nil{return err}
  script:=filepath.Join(filepath.Dir(exe),"face_template_scan.py")
  if _,err:=os.Stat(script);err!=nil{return fmt.Errorf("face_template_scan.py is missing next to CAWForge.exe: %w",err)}
  ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second)
  defer cancel()
- args:=[]string{script,"--photo",photoPath,"--template",templatePath,"--output",outPath}
+ args:=[]string{script,"--photo",photoPath,"--template",templatePath,"--output",outPath,"--progress-dir",progressDir}
  localPython:=filepath.Join(filepath.Dir(exe),".face-scan-venv","Scripts","python.exe")
  var cmd *exec.Cmd
  if _,e:=os.Stat(localPython);e==nil{
@@ -281,12 +318,17 @@ func generateTexture(photoPath,outPath,templatePath string)error{
  }else{
   cmd=exec.CommandContext(ctx,"py",append([]string{"-3"},args...)...)
  }
+ stop:=make(chan struct{})
+ done:=make(chan struct{})
+ go watchTextureProgress(progressDir,stop,done)
  logs,err:=cmd.CombinedOutput()
  if err!=nil && errors.Is(err,exec.ErrNotFound) && cmd.Path!=localPython{
   // Support Python installations without the Windows py launcher.
   cmd=exec.CommandContext(ctx,"python",args...)
   logs,err=cmd.CombinedOutput()
  }
+ close(stop)
+ <-done
  if ctx.Err()!=nil{return fmt.Errorf("face scanner timed out: %w",ctx.Err())}
  if err!=nil{
   message:=strings.TrimSpace(string(logs))
@@ -325,9 +367,15 @@ func writePreviewBMP(path string) (string,error){
  return out,os.WriteFile(out,data,0644)
 }
 func showTexturePreview(path string){
- // Convert image off the UI thread; only Win32 bitmap assignment stays on UI.
+ // Only the newest image may reach the preview. Stage frames may finish
+ // converting out of order; superseded bitmaps must never replace the final.
+ sequence:=atomic.AddUint64(&texturePreviewSequence,1)
  go func(){
   bmpPath,err:=writePreviewBMP(path)
+  if sequence!=atomic.LoadUint64(&texturePreviewSequence){
+   if bmpPath!=""{_ = os.Remove(bmpPath)}
+   return
+  }
   matchMu.Lock()
   texturePreviewResult.path=bmpPath
   texturePreviewResult.err=""
@@ -430,7 +478,9 @@ func startTexture(){
   for _,dir:=range dirs{
    if e:=os.MkdirAll(dir,0755);e!=nil{err=e;traceTexture("Output folder unavailable: "+dir+": "+e.Error());continue}
    candidate:=filepath.Join(dir,filename)
-   if e:=generateTexture(photo,candidate,templatePath);e!=nil{
+   progressDir:=filepath.Join(os.TempDir(),"CAWForge-FaceProgress",fmt.Sprintf("%d",time.Now().UnixNano()))
+   if e:=os.MkdirAll(progressDir,0700);e!=nil{err=e;continue}
+   if e:=generateTexture(photo,candidate,templatePath,progressDir);e!=nil{
     err=e;traceTexture("Texture output failed: "+candidate+": "+e.Error())
     // Input decoding/geometry errors cannot be fixed by changing folders.
     if _,statErr:=os.Stat(candidate);statErr==nil{_ = os.Remove(candidate)}
@@ -987,6 +1037,10 @@ case WM_AI_DONE:
 case WM_EXPORT_DONE:
  matchMu.Lock();status:=exportStatus;matchMu.Unlock()
  morphExportBusy=false;set(25,status);return 0
+case WM_TEXTURE_PROGRESS:
+ matchMu.Lock();status,path:=textureProgressStatus,textureProgressPath;matchMu.Unlock()
+ if textureBusy{set(203,status);if path!=""{showTexturePreview(path)}}
+ return 0
 case WM_TEXTURE_PREVIEW_READY:applyTexturePreview();return 0
 case WM_TEXTURE_DONE:
  matchMu.Lock();status,path:=faceTextureStatus,faceTexturePreviewPath;matchMu.Unlock();textureBusy=false;set(203,status);if path!=""{showTexturePreview(path)};return 0
@@ -1215,7 +1269,7 @@ func main(){
  ctl("BUTTON","Generate 820 x 820 Face Texture",30,365,340,40,201,0);
  ctl("BUTTON","Export Selected Template (No Photo)",30,695,340,38,218,0);
  ctl("STATIC","Template-based face detection. Needs Python 3, numpy, Pillow and OpenCV; missing/difficult faces report an error.",30,645,980,45,203,0);
- ctl("STATIC","FACE TEXTURE PREVIEW (320 x 320)",425,110,500,28,204,0);
+ ctl("STATIC","LIVE FACE TEXTURE PREVIEW (320 x 320)",425,110,500,28,204,0);
  ctl("STATIC","",425,150,320,320,205,SS_BITMAP|WS_BORDER);
  ctl("STATIC","Local AI uses the embedded WWE 2K26 master prompt, current template and ComfyUI. Output 820x820. A compatible image-editing workflow is required.",30,495,990,35,206,0);
  ctl("STATIC","LOCAL AI FACE TEXTURE (ComfyUI)",30,90,385,28,208,0);
