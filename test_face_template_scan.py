@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 import numpy as np
 from PIL import Image
-from face_template_scan import composite, parse_anchors, generate
+from face_template_scan import composite, parse_anchors, generate, emit_progress
 
 
 class FaceTemplateScanTests(unittest.TestCase):
@@ -58,6 +58,27 @@ class FaceTemplateScanTests(unittest.TestCase):
                 self.assertEqual(image.size, (820,820))
                 self.assertEqual(image.getpixel((0,0)), (95,95,95))
                 self.assertGreater(image.getpixel((405,380))[0], 125)
+
+    def test_live_preview_tracks_real_completed_stages(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            preview = np.full((90, 100, 3), (45, 110, 205), dtype=np.uint8)
+            emit_progress(folder, "Source face detected", 20, preview, (5, 10, 60, 60))
+            progress = json.loads((folder/"progress.json").read_text(encoding="utf-8"))
+            self.assertEqual(progress["percent"], 20)
+            self.assertEqual(progress["stage"], "Source face detected")
+            self.assertTrue(Path(progress["preview"]).exists())
+            with Image.open(progress["preview"]) as image:
+                self.assertEqual(image.size, (100, 90))
+            emit_progress(folder, "Face aligned and blended onto template", 80, preview)
+            after = json.loads((folder/"progress.json").read_text(encoding="utf-8"))
+            self.assertEqual(after["percent"], 80)
+            self.assertNotEqual(progress["preview"], after["preview"])
+            self.assertTrue(Path(after["preview"]).exists())
+
+    def test_no_progress_directory_does_not_write_anything(self):
+        emit_progress(None, "Source face detected", 20,
+                      np.zeros((30, 30, 3), dtype=np.uint8))
 
     def test_refuses_overwrite_source(self):
         with tempfile.TemporaryDirectory() as folder:
