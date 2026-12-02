@@ -119,6 +119,7 @@ var genderMode="Auto"
 var template=10
 var active="Head"
 var imagePath=""
+var customFaceScanTemplate=""
 var templateLibraryDir string
 const WM_CAL_DONE=0x8002
 const WM_MATCH_DONE=0x8003
@@ -264,6 +265,10 @@ func maxInt(a,b int)int{if a>b{return a};return b}
 // resolveFaceTextureTemplate uses the existing F/M selector and installed assets.
 // Never invent a replacement blank UV layout when the selected template is absent.
 func resolveFaceTextureTemplate(g string,n int)(string,error){
+ if customFaceScanTemplate!=""{
+  if err:=validateCustomScanTemplate(customFaceScanTemplate);err!=nil{return "",fmt.Errorf("custom face scan template: %w",err)}
+  return customFaceScanTemplate,nil
+ }
  if g!="F" && g!="M"{return "",fmt.Errorf("choose Male or Female templates first")}
  if n<1||n>20{return "",fmt.Errorf("template number %d is unsupported",n)}
  id:=fmt.Sprintf("%s%d",g,n)
@@ -275,6 +280,23 @@ func resolveFaceTextureTemplate(g string,n int)(string,error){
   }
  }
  return "",fmt.Errorf("selected face template %s missing from assets/templates/%s; install it or choose another. No texture was generated",id,folder)
+}
+// A custom face-scan UV template is used directly, never silently replaced
+// by an unrelated generic F/M face when it cannot be decoded or aligned.
+func validateCustomScanTemplate(path string)error{
+ ext:=strings.ToLower(filepath.Ext(path))
+ if ext!=".png"&&ext!=".jpg"&&ext!=".jpeg"{return fmt.Errorf("select a PNG or JPG face scan template")}
+ f,err:=os.Open(path);if err!=nil{return err};defer f.Close()
+ config,_,err:=image.DecodeConfig(f);if err!=nil{return fmt.Errorf("cannot decode selected template: %w",err)}
+ if config.Width<256||config.Height<256{return fmt.Errorf("face scan template must be at least 256 x 256 pixels")}
+ if config.Width>8192||config.Height>8192{return fmt.Errorf("face scan template dimensions exceed 8192 pixels")}
+ return nil
+}
+func selectCustomFaceScanTemplate(path string){
+ if err:=validateCustomScanTemplate(path);err!=nil{alert(err.Error());return}
+ customFaceScanTemplate=path
+ set(221,"Custom UV template: "+filepath.Base(path))
+ set(203,"Custom face scan selected. It needs detectable facial placement or a calibrated .anchors.json sidecar.")
 }
 // Face Texture Studio always uses the installed selected F/M face template.
 // The scanner rejects missing/detector-incompatible templates instead of
@@ -467,12 +489,14 @@ func startTexture(){
  if templateErr!=nil{alert(templateErr.Error());return}
  textureBusy=true
  send.Call(ctrls[219],PBM_SETPOS,0,0)
- set(203,"Detecting face and mapping to installed "+selectedGender+strconv.Itoa(selectedNumber)+" template...")
+ set(203,"Detecting face and mapping onto "+filepath.Base(templatePath)+"...")
  photo:=imagePath
  go func(){
   home,_:=os.UserHomeDir()
   if home==""{home=os.TempDir()}
-  filename:=strings.TrimSuffix(filepath.Base(photo),filepath.Ext(photo))+"_"+selectedGender+strconv.Itoa(selectedNumber)+"_face_texture_820.png"
+  suffix:=selectedGender+strconv.Itoa(selectedNumber)
+  if customFaceScanTemplate!=""{suffix="customUV"}
+  filename:=strings.TrimSuffix(filepath.Base(photo),filepath.Ext(photo))+"_"+suffix+"_face_texture_820.png"
   // Documents may be redirected to OneDrive or unavailable on some machines.
   // Try user-controlled folders before treating a valid texture as a failed export.
   dirs:=[]string{filepath.Join(home,"Documents","CAWForge","FaceTextures"),filepath.Join(home,"Pictures","CAWForge","FaceTextures"),filepath.Join(home,"CAWForge","FaceTextures")}
@@ -664,7 +688,7 @@ func switchTab(n int){
  }
  for i:=0;i<12;i++{if v:=ctrls[50+i];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==0)))}}
  for i:=0;i<8;i++{for _,id:=range []int{100+i,110+i,120+i}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==0)))}}}
- for _,id:=range []int{201,203,204,205,206,208,209,210,211,212,213,214,215,216,217,218,219}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==1)))}}
+ for _,id:=range []int{201,203,204,205,206,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==1)))}}
  for _,id:=range []int{301,302,303,304,305,306,307}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==2)))}}
 }
 
@@ -719,6 +743,7 @@ func fileDialog(save bool)(string,error){
 }
 
 var templatePickerMode bool
+var customFaceScanPickerMode bool
 var gridPickerMode string
 func beginPicker(save bool){
  if pickerBusy{return}
@@ -727,6 +752,7 @@ func beginPicker(save bool){
  set(25,"Opening Windows photo picker...")
  if currentTab==1{set(203,"Opening photo picker...")}
  templateMode:=templatePickerMode
+ customMode:=customFaceScanPickerMode
  gridMode:=gridPickerMode
  go func(){
   exe,err:=os.Executable()
@@ -747,7 +773,7 @@ func beginPicker(save bool){
   importTrace("Photo picker process returned")
   pickerMu.Lock();pickerResult=path;pickerErr="";if err!=nil{pickerErr=err.Error()};pickerMu.Unlock()
   var modeFlag uintptr
-  if save{modeFlag=1}else if gridMode=="M"{modeFlag=3}else if gridMode=="F"{modeFlag=4}else if templateMode{modeFlag=2}
+  if save{modeFlag=1}else if gridMode=="M"{modeFlag=3}else if gridMode=="F"{modeFlag=4}else if templateMode{modeFlag=2}else if customMode{modeFlag=5}
   if ok,_,_:=postMessage.Call(hwnd,WM_PICKER_DONE,modeFlag,0);ok==0{importTrace("ERROR: failed to post picker completion event")}
  }()
 }
@@ -1055,7 +1081,7 @@ case WM_PICKER_DONE:
  importTrace("picker completed; UI handler entered")
  pickerMu.Lock();path,err:=pickerResult,pickerErr;pickerMu.Unlock();pickerBusy=false
  if themePicker{themePicker=false;if err!=""{alert(err)}else if path!=""{themeCustomPath=path;themeIndex=6;send.Call(ctrls[401],CB_SETCURSEL,6,0);loadTheme()};return 0}
- if err!=""{templatePickerMode=false;set(25,"File picker error");alert("File picker failed: "+err)}else if w==2 {templatePickerMode=false;if path!=""{imagePath=path;assignTemplateImage()}else{set(25,"Template selection cancelled.")}}else if w==3 || w==4 {gridPickerMode="";if path!=""{prefix:="M";if w==4{prefix="F"};go func(){result:=importGrid(path,prefix);calMu.Lock();calibrationMessage=result;calMu.Unlock();postMessage.Call(hwnd,WM_CAL_DONE,0,0)}();set(41,"Cropping 20 grid thumbnails...")}}else if w==1 {if path!=""{content:=[]byte(sheet())
+ if err!=""{templatePickerMode=false;customFaceScanPickerMode=false;set(25,"File picker error");alert("File picker failed: "+err)}else if w==5 {customFaceScanPickerMode=false;if path!=""{selectCustomFaceScanTemplate(path)}}else if w==2 {templatePickerMode=false;if path!=""{imagePath=path;assignTemplateImage()}else{set(25,"Template selection cancelled.")}}else if w==3 || w==4 {gridPickerMode="";if path!=""{prefix:="M";if w==4{prefix="F"};go func(){result:=importGrid(path,prefix);calMu.Lock();calibrationMessage=result;calMu.Unlock();postMessage.Call(hwnd,WM_CAL_DONE,0,0)}();set(41,"Cropping 20 grid thumbnails...")}}else if w==1 {if path!=""{content:=[]byte(sheet())
   set(25,"Exporting morph sheet...")
   go func(){
    err:=os.WriteFile(path,content,0644)
@@ -1087,7 +1113,7 @@ case WM_COMMAND:
   sel,_,_:=send.Call(ctrls[401],CB_GETCURSEL,0,0)
   if sel<6{themeIndex=int(sel);loadTheme()}else if themeCustomPath!=""{themeIndex=6;loadTheme()}else{themePicker=true;beginPicker(false)}
  }
- case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==216:runAITexture();case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Template library mode: "+genderMode+". Auto currently uses the selected library; photo classifier not installed.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=20{return 0};template=int(sel)+1;set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();case id==11:gridPickerMode="M";beginPicker(false);case id==12:gridPickerMode="F";beginPicker(false);case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
+ case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,"Face template: installed F/M selection");set(203,"Using installed face scan template.");case id==216:runAITexture();case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Template library mode: "+genderMode+". Auto currently uses the selected library; photo classifier not installed.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=20{return 0};template=int(sel)+1;set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();case id==11:gridPickerMode="M";beginPicker(false);case id==12:gridPickerMode="F";beginPicker(false);case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
 
 const currentVersion="v0.9.32"
 const releaseEndpoint="https://api.github.com/repos/Becksploder2/CAWForge/releases/latest"
@@ -1276,6 +1302,9 @@ func main(){
  ctl("msctls_progress32","",30,740,340,20,219,0);
  ctl("STATIC","Template-based face detection. Needs Python 3, numpy, Pillow and OpenCV; missing/difficult faces report an error.",30,645,980,45,203,0);
  ctl("STATIC","LIVE FACE TEXTURE PREVIEW (320 x 320)",425,110,500,28,204,0);
+ ctl("BUTTON","Upload Face Scan Template",770,150,245,38,220,0);
+ ctl("STATIC","Face template: installed F/M selection",770,198,245,48,221,0);
+ ctl("BUTTON","Use Installed Template Instead",770,255,245,35,222,0);
  ctl("STATIC","",425,150,320,320,205,SS_BITMAP|WS_BORDER);
  ctl("STATIC","Local AI uses the embedded WWE 2K26 master prompt, current template and ComfyUI. Output 820x820. A compatible image-editing workflow is required.",30,495,990,35,206,0);
  ctl("STATIC","LOCAL AI FACE TEXTURE (ComfyUI)",30,90,385,28,208,0);
