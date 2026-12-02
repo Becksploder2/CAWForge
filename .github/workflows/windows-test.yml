@@ -45,6 +45,13 @@ jobs:
           $env:GOARCH='amd64'
           $env:CGO_ENABLED='0'
           go build -ldflags="-H windowsgui" -o CAWForge_Studio_Windows.exe main.go
+      - name: Upload compile-only Windows executable (not release-validated)
+        uses: actions/upload-artifact@v5
+        with:
+          name: CAWForge-Windows-CompileOnly
+          path: CAWForge_Studio_Windows.exe
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify no-photo export using Go unit tests
         shell: pwsh
         run: |
@@ -60,12 +67,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Face scanner dependency installation failed' }
           & $python -c "import cv2,sys; print('Python',sys.executable); print('cv2',getattr(cv2,'__file__',None)); print('version',getattr(cv2,'__version__',None)); assert callable(getattr(cv2,'CascadeClassifier',None)), 'Incomplete OpenCV installation or conflicting cv2 namespace'; print('OpenCV detector available')"
           if ($LASTEXITCODE -ne 0) { throw 'OpenCV detector smoke test failed' }
-      - name: Verify Qwen and template scan regression tests
+      - name: Verify Qwen regressions
         shell: pwsh
         run: |
           $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
-          & $python -m unittest -v test_qwen_backend test_neutral_face_reference test_face_template_scan
-          if ($LASTEXITCODE -ne 0) { throw 'Python regression tests failed' }
+          & $python -m unittest -v test_qwen_backend
+          if ($LASTEXITCODE -ne 0) { throw 'Qwen tests failed' }
+      - name: Verify neutral face regressions
+        shell: pwsh
+        run: |
+          $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
+          & $python -m unittest -v test_neutral_face_reference
+          if ($LASTEXITCODE -ne 0) { throw 'Neutral face tests failed' }
+      - name: Verify face-template and live-preview regressions
+        shell: pwsh
+        run: |
+          $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
+          & $python -m unittest -v test_face_template_scan
+          if ($LASTEXITCODE -ne 0) { throw 'Face-template/live-preview tests failed' }
       - name: Stage app and preserve template folders
         shell: pwsh
         run: |
