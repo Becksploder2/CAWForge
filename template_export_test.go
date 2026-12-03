@@ -82,3 +82,43 @@ func TestCustomUVTemplateDimensionsValidated(t *testing.T){
  f.Close()
  if err:=validateCustomScanTemplate(p);err==nil{t.Fatal("accepted an undersized scan template")}
 }
+
+func TestGrayMorphAndSkinFaceLibrariesRemainSeparate(t *testing.T){
+ root:=t.TempDir()
+ oldSkin,oldMorph,oldGender,oldSlot,oldFace,oldCustom:=templateLibraryDir,morphTemplateLibraryDir,gender,template,faceTemplateNumber,customFaceScanTemplate
+ defer func(){templateLibraryDir=oldSkin;morphTemplateLibraryDir=oldMorph;gender=oldGender;template=oldSlot;faceTemplateNumber=oldFace;customFaceScanTemplate=oldCustom}()
+ templateLibraryDir=filepath.Join(root,"assets","templates")
+ morphTemplateLibraryDir=filepath.Join(root,"assets","morph-templates")
+ gender="F";template=17;faceTemplateNumber=2;customFaceScanTemplate=""
+ morph:=filepath.Join(morphTemplateLibraryDir,"Female","F17.png")
+ skin:=filepath.Join(templateLibraryDir,"Female","F2.png")
+ for _,name:=range []string{morph,skin}{
+  if err:=os.MkdirAll(filepath.Dir(name),0755);err!=nil{t.Fatal(err)}
+  f,err:=os.Create(name);if err!=nil{t.Fatal(err)}
+  if err:=png.Encode(f,image.NewRGBA(image.Rect(0,0,820,820)));err!=nil{t.Fatal(err)}
+  if err:=f.Close();err!=nil{t.Fatal(err)}
+ }
+ if result:=findTemplatePreview();result!=morph{t.Fatalf("morph preview picked %q instead of %q",result,morph)}
+ target,err:=resolveFaceTextureTemplate(gender,faceTemplateNumber)
+ if err!=nil{t.Fatal(err)}
+ if target!=skin{t.Fatalf("face texture picked %q instead of %q",target,skin)}
+ if _,err:=resolveFaceTextureTemplate(gender,17);err==nil{t.Fatal("gray morph slot was incorrectly accepted as a face UV template")}
+}
+
+func TestGrayMorphIndexUsesSeparateDirectoryAndTwentySlots(t *testing.T){
+ root:=t.TempDir()
+ oldSkin,oldMorph:=templateLibraryDir,morphTemplateLibraryDir
+ defer func(){templateLibraryDir=oldSkin;morphTemplateLibraryDir=oldMorph}()
+ templateLibraryDir=filepath.Join(root,"assets","templates")
+ morphTemplateLibraryDir=filepath.Join(root,"assets","morph-templates")
+ gray:=filepath.Join(morphTemplateLibraryDir,"Male","M20.png")
+ if err:=os.MkdirAll(filepath.Dir(gray),0755);err!=nil{t.Fatal(err)}
+ f,err:=os.Create(gray);if err!=nil{t.Fatal(err)}
+ imageData:=image.NewRGBA(image.Rect(0,0,96,96))
+ for y:=0;y<96;y++{for x:=0;x<96;x++{imageData.SetRGBA(x,y,color.RGBA{uint8(x*2),uint8(y*2),100,255})}}
+ if err:=png.Encode(f,imageData);err!=nil{t.Fatal(err)}
+ if err:=f.Close();err!=nil{t.Fatal(err)}
+ next,_:=scanIndex()
+ if len(next.Entries)!=1||next.Entries[0].ID!="M20"{t.Fatalf("expected M20 gray morph index, got %+v",next.Entries)}
+ if _,err:=os.Stat(filepath.Join(templateLibraryDir,"calibration_index.json"));!os.IsNotExist(err){t.Fatalf("morph index polluted face texture directory: %v",err)}
+}
