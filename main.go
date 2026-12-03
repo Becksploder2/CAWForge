@@ -389,11 +389,6 @@ func generateTexture(photoPath,outPath,templatePath,progressDir string,autoTempl
  return nil
 }
 
-const faceTexturePrompt = `Create an 820x820 photorealistic WWE 2K26 face texture from the imported reference photograph. Preserve the person's real facial proportions, eye placement, nose shape, lips, makeup, natural skin tone, pores and recognizable details. Perfectly frontal, symmetrical alignment, neutral expression, even neutral studio lighting. No hair, no ears, no glasses, no accessories, no dark jawline or chin shadow, no harsh face boundary, no text or background objects. Surround the face with seamlessly blended matching skin texture, maintaining natural realistic pores. Align eyes, nose, mouth, forehead and jaw to the selected in-game face template; prioritize accurate template placement and smooth transitions over stylization. Do not invent or change the person's facial features.`
-func writeFacePrompt(path string)error{
- folder:=filepath.Dir(path)
- return os.WriteFile(filepath.Join(folder,"WWE_Face_Texture_Generation_Prompt.txt"),[]byte(faceTexturePrompt+"\r\n"),0644)
-}
 // Windows STATIC image preview uses an RGB BMP generated from the exported PNG.
 // BMP is a temporary preview file; the user-facing output remains PNG.
 func writePreviewBMP(path string) (string,error){
