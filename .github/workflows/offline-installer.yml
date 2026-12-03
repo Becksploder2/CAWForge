@@ -1,5 +1,9 @@
 name: CAWForge Self-Contained Windows Installer (experimental)
 on:
+  push:
+    branches: [experiment/smartadapt-face-scan-trial]
+    paths:
+      - 'release-assets/CAWForge-Real-Face-Templates.zip'
   workflow_dispatch:
     inputs:
       template_pack_url:
