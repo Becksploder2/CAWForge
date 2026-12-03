@@ -87,7 +87,13 @@ def make_face_detail_mask(source, face_rect, model_path, session_factory=None):
     if count <= 1:
         raise ValueError("Face parser did not produce a connected facial region")
     main = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-    keep = (components == main).astype(np.float32)
+    skin_main = (components == main)
+    # Brows, eyelids, eyes, nose and lips can be disconnected from the
+    # skin component. Preserve those class-labelled pixels separately,
+    # but only inside the detected facial rectangle (not loose hair).
+    detail_classes = np.isin(classes, list(range(2,14)))
+    details = detail_classes & (region > 0)
+    keep = (skin_main | details).astype(np.float32)
     # Near-boundary smoothing only, not an ellipse pasted over hair.
     keep = cv2.GaussianBlur(keep, (0,0), sigmaX=2.0, sigmaY=2.0)
     return np.clip(keep, 0, 1)
