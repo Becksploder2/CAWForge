@@ -116,12 +116,14 @@ var postMessage=u.NewProc("PostMessageW")
 var ctrls=map[int]uintptr{}
 var gender="F"
 var genderMode="Auto"
-var template=1
+var template=1 // morphing reference slot, M/F1..20
+var faceTemplateNumber=1 // independent face-texture skin base, M/F1..5
 var active="Head"
 var imagePath=""
 var customFaceScanTemplate=""
 var autoFaceTemplate=true
 var templateLibraryDir string
+var morphTemplateLibraryDir string
 const WM_CAL_DONE=0x8002
 const WM_MATCH_DONE=0x8003
 const WM_TIMER=0x0113
@@ -194,14 +196,14 @@ func feature(path string)([]float64,error){
 func scanIndex()(Index,string){
  next:=Index{Version:2,Entries:[]Fingerprint{}};skipped:=0;reused:=0
  old:=Index{}
- if raw,err:=os.ReadFile(filepath.Join(templateLibraryDir,"calibration_index.json"));err==nil{_ = json.Unmarshal(raw,&old)}
+ if raw,err:=os.ReadFile(filepath.Join(morphTemplateLibraryDir,"calibration_index.json"));err==nil{_ = json.Unmarshal(raw,&old)}
  cache:=map[string]Fingerprint{}
  for _,entry:=range old.Entries{cache[entry.ID]=entry}
- for _,g:=range []string{"M","F"}{for n:=1;n<=5;n++{
+ for _,g:=range []string{"M","F"}{for n:=1;n<=20;n++{
   id:=fmt.Sprintf("%s%d",g,n)
   for _,ext:=range []string{".png"}{
    folder:="Male";if g=="F"{folder="Female"}
-   path:=filepath.Join(templateLibraryDir,folder,id+ext)
+   path:=filepath.Join(morphTemplateLibraryDir,folder,id+ext)
    if _,err:=os.Stat(path);err!=nil{continue}
    stat,err:=os.Stat(path);if err!=nil{skipped++;continue}
    if previous,ok:=cache[id];ok && previous.File==path && previous.Size==stat.Size() && previous.Modified==stat.ModTime().UnixNano() && len(previous.Features)==256{
@@ -211,11 +213,11 @@ func scanIndex()(Index,string){
    next.Entries=append(next.Entries,Fingerprint{ID:id,File:path,Features:feat,Size:stat.Size(),Modified:stat.ModTime().UnixNano()});break
   }
  }}
- raw,_:=json.MarshalIndent(next,"","  ");_ = os.WriteFile(filepath.Join(templateLibraryDir,"calibration_index.json"),raw,0644)
- if len(next.Entries)==0{return next,"No replacement templates installed. Copy F1-F5/M1-M5 into assets/templates/Female and Male."};return next,fmt.Sprintf("Ready: %d/10 replacement templates (%d cached, %d unreadable).",len(next.Entries),reused,skipped)
+ raw,_:=json.MarshalIndent(next,"","  ");_ = os.WriteFile(filepath.Join(morphTemplateLibraryDir,"calibration_index.json"),raw,0644)
+ if len(next.Entries)==0{return next,"No gray morphing templates installed. Restore M1-M20/F1-F20 in assets/morph-templates/Male and Female; face-scan skin bases remain separate."};return next,fmt.Sprintf("Morphing references: %d/40 gray templates (%d cached, %d unreadable).",len(next.Entries),reused,skipped)
 }
 func beginCalibration(){
- if calibrationRunning{return};calibrationRunning=true;set(41,"Indexing F1-F5 and M1-M5 replacement templates...")
+ if calibrationRunning{return};calibrationRunning=true;set(41,"Indexing original gray morphing references F1-F20 / M1-M20...")
  go func(){next,msg:=scanIndex();calMu.Lock();index=next;calibrationMessage=msg;calMu.Unlock();postMessage.Call(hwnd,WM_CAL_DONE,0,0)}()
 }
 func matchPhoto(){
@@ -223,7 +225,7 @@ func matchPhoto(){
  if matchRunning{matchQueued=true;return}
  calMu.Lock();entries:=append([]Fingerprint(nil),index.Entries...);calMu.Unlock()
  count:=0;for _,e:=range entries{if strings.HasPrefix(e.ID,gender){count++}}
- if count==0{set(41,"No verified "+gender+" templates installed. Add reference images to assets/templates; matching unavailable.");return}
+ if count==0{set(41,"No "+gender+" gray morph references installed in assets/morph-templates; photo-to-morph matching unavailable.");return}
  matchRunning=true;set(41,"Comparing photo to "+strconv.Itoa(count)+" installed references in background...")
  photo:=imagePath;selectedGender:=gender;started:=time.Now()
  go func(){
@@ -458,7 +460,7 @@ func startTexture(){
  // Avoid synchronous file logging on the UI thread.
  if imagePath==""{alert("Import a reference photograph first.");return}
  if textureBusy{return}
- selectedGender,selectedNumber:=gender,template
+ selectedGender,selectedNumber:=gender,faceTemplateNumber
  useAuto:=autoFaceTemplate && customFaceScanTemplate==""
  // Hair/neck segmentation is automatic when the model is installed.
  // Do not present a manual ONNX switch or block basic face texturing with
@@ -551,7 +553,7 @@ func exportTemplateOnly(templatePath,outPath string)error{
 }
 func startTemplateOnly(){
  if textureBusy{return}
- selectedGender,selectedNumber:=gender,template
+ selectedGender,selectedNumber:=gender,faceTemplateNumber
  selectedPath,err:=resolveFaceTextureTemplate(selectedGender,selectedNumber)
  if err!=nil{alert(err.Error());return}
  textureBusy=true
@@ -681,16 +683,14 @@ func launchLivePreview(){
 }
 // Skin labels follow the user's source archive (Skin Templates.txt).
 // Changing sex library refreshes five choices without loading gray placeholders.
-func refreshFaceBaseSelector(){
+func refreshMorphTemplateSelector(){
  if ctrls[3]==0{return}
  send.Call(ctrls[3],0x014B,0,0) // CB_RESETCONTENT
- names:=[]string{"Caucasian","Caucasian (Tan)","African American","Light Skinned African American","Asian"}
- if gender=="F"{names=[]string{"Caucasian (White)","Caucasian (Tan)","African American","Asian","Light Skinned African American"}}
- for i,name:=range names{
-  label:=fmt.Sprintf("%s%d - %s",gender,i+1,name)
+ for n:=1;n<=20;n++{
+  label:=fmt.Sprintf("%s%d - Gray morph reference",gender,n)
   send.Call(ctrls[3],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(label))))
  }
- if template<1||template>5{template=1}
+ if template<1||template>20{template=1}
  send.Call(ctrls[3],CB_SETCURSEL,uintptr(template-1),0)
 }
 func switchTab(n int){
@@ -798,7 +798,7 @@ func importGrid(path,prefix string)string{
  src,_,err:=image.Decode(f);if err!=nil{return "Grid decode failed: "+err.Error()}
  bounds:=src.Bounds();w,h:=bounds.Dx(),bounds.Dy();if w<200||h<200{return "Grid image too small"}
  folder:="Male";if prefix=="F"{folder="Female"}
- dest:=filepath.Join(templateLibraryDir,folder);if err=os.MkdirAll(dest,0755);err!=nil{return err.Error()}
+ dest:=filepath.Join(morphTemplateLibraryDir,folder);if err=os.MkdirAll(dest,0755);err!=nil{return err.Error()}
  for row:=0;row<5;row++{for col:=0;col<4;col++{
   x0:=bounds.Min.X+col*w/4;y0:=bounds.Min.Y+row*h/5
   x1:=bounds.Min.X+(col+1)*w/4;y1:=bounds.Min.Y+(row+1)*h/5
@@ -809,7 +809,7 @@ func importGrid(path,prefix string)string{
   if err!=nil{return "Saving grid failed: "+err.Error()}
   err=png.Encode(output,target);output.Close();if err!=nil{return "Encoding grid failed: "+err.Error()}
  }}
- return fmt.Sprintf("Imported 20 %s grid crops. Refresh Template Library to index them. Grid must be tightly cropped.",folder)
+ return fmt.Sprintf("Imported 20 %s gray morph-grid crops. Refresh Morph Library to index them. Grid must be tightly cropped.",folder)
 }
 func boolInt(b bool)int{if b{return 1};return 0}
 const WM_PHOTO_VALIDATED=0x800A
@@ -942,7 +942,7 @@ var pendingPreview previewResult
 func findTemplatePreview()string{
  id:=fmt.Sprintf("%s%d",gender,template)
  folder:="Male";if gender=="F"{folder="Female"}
- candidate:=filepath.Join(templateLibraryDir,folder,id+".png")
+ candidate:=filepath.Join(morphTemplateLibraryDir,folder,id+".png")
  if _,err:=os.Stat(candidate);err==nil{return candidate}
  return ""
 }
@@ -1070,7 +1070,7 @@ case WM_TIMER:
  }
 case WM_MATCH_DONE:
  matchMu.Lock();message,best,estimated:=matchMessage,matchID,morphResult;matchMu.Unlock();matchRunning=false
- if best!="" && strings.HasPrefix(best,gender){n,_:=strconv.Atoi(best[1:]);template=n;send.Call(ctrls[3],CB_SETCURSEL,uintptr(n-1),0);set(23,best);for key,value:=range estimated{values[key]=value};drawGroup();updateMorphPreview()};set(41,message);if matchQueued{matchQueued=false;matchPhoto()};return 0
+ if best!="" && strings.HasPrefix(best,gender){n,_:=strconv.Atoi(best[1:]);if n>=1&&n<=20{template=n;send.Call(ctrls[3],CB_SETCURSEL,uintptr(n-1),0);set(23,best);for key,value:=range estimated{values[key]=value};drawGroup();updateMorphPreview()}};set(41,message);if matchQueued{matchQueued=false;matchPhoto()};return 0
 case WM_GRAPHIC_DONE:
  matchMu.Lock();status:=graphicStatus;matchMu.Unlock();graphicBusy=false;set(306,status);return 0
 case WM_EXPORT_DONE:
@@ -1086,8 +1086,8 @@ case WM_TEXTURE_DONE:
  textureBusy=false
  if path!="" && autoFaceTemplate && customFaceScanTemplate=="" && len(choice)>=6 && choice[0]==gender[0] && strings.HasSuffix(choice,".png") {
   if n,err:=strconv.Atoi(strings.TrimSuffix(choice[1:],".png"));err==nil && n>=1 && n<=5 {
-   template=n;send.Call(ctrls[3],CB_SETCURSEL,uintptr(n-1),0)
-   set(23,gender+strconv.Itoa(n));updateMorphPreview()
+   faceTemplateNumber=n
+   set(221,fmt.Sprintf("Auto-selected face skin base: %s%d",gender,n))
   }
  }
  set(203,status)
@@ -1099,7 +1099,7 @@ case WM_PICKER_DONE:
  importTrace("picker completed; UI handler entered")
  pickerMu.Lock();path,err:=pickerResult,pickerErr;pickerMu.Unlock();pickerBusy=false
  if themePicker{themePicker=false;if err!=""{alert(err)}else if path!=""{themeCustomPath=path;themeIndex=6;send.Call(ctrls[401],CB_SETCURSEL,6,0);loadTheme()};return 0}
- if err!=""{templatePickerMode=false;customFaceScanPickerMode=false;set(25,"File picker error");alert("File picker failed: "+err)}else if w==5 {customFaceScanPickerMode=false;if path!=""{selectCustomFaceScanTemplate(path)}}else if w==2 {templatePickerMode=false;if path!=""{imagePath=path;assignTemplateImage()}else{set(25,"Template selection cancelled.")}}else if w==3 || w==4 {gridPickerMode="";if path!=""{prefix:="M";if w==4{prefix="F"};go func(){result:=importGrid(path,prefix);calMu.Lock();calibrationMessage=result;calMu.Unlock();postMessage.Call(hwnd,WM_CAL_DONE,0,0)}();set(41,"Cropping 20 grid thumbnails...")}}else if w==1 {if path!=""{content:=[]byte(sheet())
+ if err!=""{templatePickerMode=false;customFaceScanPickerMode=false;set(25,"File picker error");alert("File picker failed: "+err)}else if w==5 {customFaceScanPickerMode=false;if path!=""{selectCustomFaceScanTemplate(path)}}else if w==2 {templatePickerMode=false;if path!=""{imagePath=path;assignTemplateImage()}else{set(25,"Template selection cancelled.")}}else if w==3 || w==4 {gridPickerMode="";if path!=""{prefix:="M";if w==4{prefix="F"};go func(){result:=importGrid(path,prefix);calMu.Lock();calibrationMessage=result;calMu.Unlock();postMessage.Call(hwnd,WM_CAL_DONE,0,0)}();set(41,"Importing original gray morph grid...")}}else if w==1 {if path!=""{content:=[]byte(sheet())
   set(25,"Exporting morph sheet...")
   go func(){
    err:=os.WriteFile(path,content,0644)
@@ -1131,7 +1131,7 @@ case WM_COMMAND:
   sel,_,_:=send.Call(ctrls[401],CB_GETCURSEL,0,0)
   if sel<6{themeIndex=int(sel);loadTheme()}else if themeCustomPath!=""{themeIndex=6;loadTheme()}else{themePicker=true;beginPicker(false)}
  }
- case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==223:autoFaceTemplate=!autoFaceTemplate;if autoFaceTemplate{set(223,"Auto-pick skin base: ON")}else{set(223,"Auto-pick skin base: OFF (manual selection)");set(203,"Manual F/M skin base selected.")};case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,"Face template: installed F/M selection");set(203,"Using installed face scan template.");case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};refreshFaceBaseSelector();set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Template library mode: "+genderMode+". Auto currently uses the selected library; photo classifier not installed.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";refreshFaceBaseSelector();send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";refreshFaceBaseSelector();send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=5{return 0};template=int(sel)+1;autoFaceTemplate=false;set(223,"Auto-pick skin base: OFF (manual selection)");set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();/* Legacy 20-slot grid importer retired; replacement template pack is authoritative. */case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
+ case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==223:autoFaceTemplate=!autoFaceTemplate;if autoFaceTemplate{set(223,"Auto-pick skin base: ON")}else{set(223,"Auto-pick skin base: OFF (manual selection)");set(203,"Manual F/M skin base selected.")};case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,fmt.Sprintf("Installed face skin base: %s%d",gender,faceTemplateNumber));set(203,"Using installed face texture skin base.");case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};refreshMorphTemplateSelector();set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Gray morph library: "+genderMode+". Face texture bases are independently selected.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";refreshMorphTemplateSelector();send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male gray morph references selected; face texture uses its separate skin-base library.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";refreshMorphTemplateSelector();send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female gray morph references selected; face texture uses its separate skin-base library.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=20{return 0};template=int(sel)+1;set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();/* Legacy 20-slot grid importer retired; replacement template pack is authoritative. */case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
 
 const currentVersion="v0.9.32"
 const releaseEndpoint="https://api.github.com/repos/Becksploder2/CAWForge/releases/latest"
@@ -1296,21 +1296,21 @@ func main(){
   fmt.Print(path)
   return
  }
- exe,_:=os.Executable();templateLibraryDir=filepath.Join(filepath.Dir(exe),"assets","templates");
- os.MkdirAll(templateLibraryDir,0755);syscall.NewLazyDLL("comctl32.dll").NewProc("InitCommonControls").Call();for _,g:=range groups{for _,s:=range g.items{values[g.name+" / "+s]=50}};inst,_,_:=instance.Call(0);class:=ptr("WWEMorphStudioNative");wc:=WNDCLASSEX{Size:uint32(unsafe.Sizeof(WNDCLASSEX{})),WndProc:syscall.NewCallback(wndproc),Instance:inst,ClassName:class,Background:6};reg.Call(uintptr(unsafe.Pointer(&wc)));hwnd,_,_=create.Call(0,uintptr(unsafe.Pointer(class)),uintptr(unsafe.Pointer(ptr("CAWForge Studio — Desktop Edition v0.9.32"))),WS_OVERLAPPEDWINDOW,100,70,1130,900,0,0,inst,0)
+ exe,_:=os.Executable();templateLibraryDir=filepath.Join(filepath.Dir(exe),"assets","templates");morphTemplateLibraryDir=filepath.Join(filepath.Dir(exe),"assets","morph-templates");
+ os.MkdirAll(templateLibraryDir,0755);os.MkdirAll(morphTemplateLibraryDir,0755);syscall.NewLazyDLL("comctl32.dll").NewProc("InitCommonControls").Call();for _,g:=range groups{for _,s:=range g.items{values[g.name+" / "+s]=50}};inst,_,_:=instance.Call(0);class:=ptr("WWEMorphStudioNative");wc:=WNDCLASSEX{Size:uint32(unsafe.Sizeof(WNDCLASSEX{})),WndProc:syscall.NewCallback(wndproc),Instance:inst,ClassName:class,Background:6};reg.Call(uintptr(unsafe.Pointer(&wc)));hwnd,_,_=create.Call(0,uintptr(unsafe.Pointer(class)),uintptr(unsafe.Pointer(ptr("CAWForge Studio — Desktop Edition v0.9.32"))),WS_OVERLAPPEDWINDOW,100,70,1130,900,0,0,inst,0)
  // Startup safe mode: skip theme restoration until the user requests it.
  // Avoid a full-window STATIC bitmap: it can paint over every interactive
  // control, making the whole application appear blank/white.
  // The chosen theme is retained and shown in a small non-overlapping preview.
  themeBackdrop=0
  ctl("STATIC","CAWFORGE STUDIO  |  DESKTOP EDITION v0.9.32",20,15,565,28,0,0);
- ctl("BUTTON","Morph Settings",610,12,145,32,200,0);ctl("BUTTON","Face Texture",765,12,140,32,202,0);ctl("BUTTON","Graphic Generator",915,12,180,32,300,0);ctl("STATIC","Character name",20,55,140,22,0,0);ctl("EDIT","New Superstar",160,50,250,28,20,WS_BORDER);ctl("BUTTON","MALE FACE BASES (M1-M5)",415,50,195,28,1,0);ctl("BUTTON","FEMALE FACE BASES (F1-F5)",615,50,210,28,2,0);ctl("COMBOBOX","",835,50,130,360,3,CBS_DROPDOWNLIST|WS_VSCROLL);refreshFaceBaseSelector();ctl("STATIC","F1",975,50,90,28,23,0)
- ctl("BUTTON","Choose reference photo (or drop image)",20,100,260,32,4,0);ctl("STATIC","Template library:",575,105,130,24,0,0);ctl("COMBOBOX","",705,100,195,240,13,CBS_DROPDOWNLIST|WS_VSCROLL);for _,option:=range []string{"Auto (selected library)","Female only","Male only"}{send.Call(ctrls[13],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(option))))};send.Call(ctrls[13],CB_SETCURSEL,0,0);ctl("STATIC","Drop photo onto window or choose file",295,105,270,24,25,0);ctl("BUTTON","Export morph sheet",20,145,210,32,5,0);ctl("BUTTON","Reset sliders",245,145,150,32,6,0);ctl("BUTTON","Import Template Image",415,145,255,32,7,0);ctl("BUTTON","View template showcase",690,145,210,32,8,0);ctl("BUTTON","Refresh Template Library",20,187,170,30,9,0);ctl("BUTTON","Retry Photo Match",205,187,140,30,10,0);// Legacy 20-slot gray grid import deliberately removed from the five-base workspace.ctl("STATIC","Auto-selects best available match on photo import (requires real template images).",360,191,680,24,0,0);ctl("STATIC","Loading installed template references automatically...",20,218,1040,22,41,0)
+ ctl("BUTTON","Morph Settings",610,12,145,32,200,0);ctl("BUTTON","Face Texture",765,12,140,32,202,0);ctl("BUTTON","Graphic Generator",915,12,180,32,300,0);ctl("STATIC","Character name",20,55,140,22,0,0);ctl("EDIT","New Superstar",160,50,250,28,20,WS_BORDER);ctl("BUTTON","MALE GRAY MORPHS (M1-M20)",415,50,195,28,1,0);ctl("BUTTON","FEMALE GRAY MORPHS (F1-F20)",615,50,210,28,2,0);ctl("COMBOBOX","",835,50,130,360,3,CBS_DROPDOWNLIST|WS_VSCROLL);refreshMorphTemplateSelector();ctl("STATIC","F1",975,50,90,28,23,0)
+ ctl("BUTTON","Choose reference photo (or drop image)",20,100,260,32,4,0);ctl("STATIC","Template library:",575,105,130,24,0,0);ctl("COMBOBOX","",705,100,195,240,13,CBS_DROPDOWNLIST|WS_VSCROLL);for _,option:=range []string{"Auto (selected library)","Female only","Male only"}{send.Call(ctrls[13],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(option))))};send.Call(ctrls[13],CB_SETCURSEL,0,0);ctl("STATIC","Drop photo onto window or choose file",295,105,270,24,25,0);ctl("BUTTON","Export morph sheet",20,145,210,32,5,0);ctl("BUTTON","Reset sliders",245,145,150,32,6,0);ctl("BUTTON","Import Template Image",415,145,255,32,7,0);ctl("BUTTON","View template showcase",690,145,210,32,8,0);ctl("BUTTON","Refresh Morph Library",20,187,170,30,9,0);ctl("BUTTON","Retry Photo Match",205,187,140,30,10,0);ctl("STATIC","Morphing uses original gray F1-F20/M1-M20; Face Texture uses separate real skin bases.",360,191,720,24,0,0);ctl("STATIC","Loading installed template references automatically...",20,218,1040,22,41,0)
  for i,g:=range groups{ctl("BUTTON",g.name,20+(i%6)*172,255+(i/6)*38,165,31,50+i,0)};ctl("STATIC","Category: Head",20,348,400,26,40,0)
  for i:=0;i<8;i++{y:=384+i*37;ctl("STATIC","",20,y,215,25,100+i,0);v:=ctl("msctls_trackbar32","",250,y-4,315,34,110+i,WS_TABSTOP);send.Call(v,TBM_SETRANGE,1,uintptr(100<<16));ctl("STATIC","",575,y,60,24,120+i,0)}
  ctl("STATIC","FACE COMPARISON PREVIEW",665,345,400,26,0,0);
  ctl("STATIC","Imported photo",665,373,185,22,503,0);
- ctl("STATIC","Matched template",865,373,190,22,505,0);
+ ctl("STATIC","Gray morph reference",865,373,190,22,505,0);
  ctl("STATIC","",665,398,185,150,501,SS_BITMAP|WS_BORDER);
  ctl("STATIC","",865,398,185,150,502,SS_BITMAP|WS_BORDER);
  ctl("STATIC","Import a photo to compare it with the matched template.",665,550,410,34,504,0);
