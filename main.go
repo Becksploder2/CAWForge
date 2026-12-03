@@ -158,6 +158,7 @@ var textureProgressStatus string
 var textureProgressPath string
 var textureProgressPercent int
 var autoFaceLastSelected string
+var autoFaceLowConfidence bool
 type textureProgressEvent struct{
  Stage string `json:"stage"`
  Percent int `json:"percent"`
@@ -365,9 +366,14 @@ func generateTexture(photoPath,outPath,templatePath,progressDir string,autoTempl
   return fmt.Errorf("face template scan failed: %v: %s",err,message)
  }
  // The Python process prints JSON with the exact template actually chosen.
- var summary struct{SelectedTemplate string `json:"selected_template"`}
+ var summary struct{
+  SelectedTemplate string `json:"selected_template"`
+  AutoTemplate *struct{LowConfidence bool `json:"low_confidence"`} `json:"auto_template"`
+ }
  if json.Unmarshal(bytes.TrimSpace(logs),&summary)==nil && summary.SelectedTemplate!=""{
-  matchMu.Lock();autoFaceLastSelected=filepath.Base(summary.SelectedTemplate);matchMu.Unlock()
+  matchMu.Lock();autoFaceLastSelected=filepath.Base(summary.SelectedTemplate)
+  autoFaceLowConfidence=summary.AutoTemplate!=nil&&summary.AutoTemplate.LowConfidence
+  matchMu.Unlock()
  }
  return nil
 }
@@ -503,6 +509,7 @@ func startTexture(){
   model:=filepath.Join(filepath.Dir(exe),"assets","models","face_parsing.onnx")
   if _,err:=os.Stat(model);err!=nil{alert("Automatic hair/neck removal requires a compatible 19-class ONNX face-parsing model at assets/models/face_parsing.onnx and onnxruntime. The scanner will not pretend to remove hair. Install the backend or turn off the option.");return}
  }
+ matchMu.Lock();autoFaceLastSelected="";autoFaceLowConfidence=false;matchMu.Unlock()
  textureBusy=true
  send.Call(ctrls[219],PBM_SETPOS,0,0)
  set(203,"Detecting face and mapping onto "+filepath.Base(templatePath)+"...")
@@ -540,6 +547,7 @@ func startTexture(){
    selectedLabel:=autoFaceLastSelected
    if selectedLabel==""{selectedLabel=filepath.Base(templatePath)}
    faceTextureStatus="Face texture saved with "+selectedLabel+" (inspect alignment): "+path
+   if autoFaceLowConfidence{faceTextureStatus="LOW CONFIDENCE skin base: manually verify "+selectedLabel+". "+faceTextureStatus}
    faceTexturePreviewPath=path
   }
   matchMu.Unlock()
@@ -1108,7 +1116,17 @@ case WM_TEXTURE_PROGRESS:
  return 0
 case WM_TEXTURE_PREVIEW_READY:applyTexturePreview();return 0
 case WM_TEXTURE_DONE:
- matchMu.Lock();status,path:=faceTextureStatus,faceTexturePreviewPath;matchMu.Unlock();textureBusy=false;set(203,status);if path!=""{send.Call(ctrls[219],PBM_SETPOS,100,0);showTexturePreview(path)};return 0
+ matchMu.Lock();status,path,choice:=faceTextureStatus,faceTexturePreviewPath,autoFaceLastSelected;matchMu.Unlock()
+ textureBusy=false
+ if path!="" && autoFaceTemplate && customFaceScanTemplate=="" && len(choice)>=6 && choice[0]==gender[0] && strings.HasSuffix(choice,".png") {
+  if n,err:=strconv.Atoi(strings.TrimSuffix(choice[1:],".png"));err==nil && n>=1 && n<=5 {
+   template=n;send.Call(ctrls[3],CB_SETCURSEL,uintptr(n-1),0)
+   set(23,gender+strconv.Itoa(n));updateMorphPreview()
+  }
+ }
+ set(203,status)
+ if path!=""{send.Call(ctrls[219],PBM_SETPOS,100,0);showTexturePreview(path)}
+ return 0
 case WM_CAL_DONE:
  calMu.Lock();message:=calibrationMessage;calMu.Unlock();calibrationRunning=false;set(41,message);if imagePath!=""{matchPhoto()};return 0
 case WM_PICKER_DONE:
