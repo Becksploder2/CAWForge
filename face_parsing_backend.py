@@ -1,0 +1,95 @@
+"""Optional genuine face-parsing backend for CAWForge.
+
+Requires a locally installed compatible ONNX face-parsing network and onnxruntime.
+Contract: RGB 512x512 ImageNet-normalized NCHW input, output logits NCHW
+with 19 BiSeNet-style face-parsing classes. A missing/incompatible model fails.
+No fabricated hair-removal fallback.
+"""
+from pathlib import Path
+import cv2
+import numpy as np
+
+FACE_CLASSES = tuple(range(1, 14))  # skin, brows, eyes, glasses, ears, nose, lips
+HAIR_CLASS = 17
+NECK_CLASSES = (14, 15)
+
+
+def _run_face_parser(image, model_path, session_factory=None):
+    model = Path(model_path)
+    if not model.is_file():
+        raise RuntimeError("Hair/neck removal requires an installed ONNX face-parsing model; choose a compatible face_parsing.onnx or turn off removal.")
+    if session_factory is None:
+        try:
+            import onnxruntime as ort
+        except ImportError as exc:
+            raise RuntimeError("Install onnxruntime in the CAWForge face-scanner Python environment to enable genuine hair/neck segmentation") from exc
+        session_factory = lambda p: ort.InferenceSession(str(p), providers=["CPUExecutionProvider"])
+    session = session_factory(model)
+    inputs = session.get_inputs()
+    if len(inputs) != 1:
+        raise RuntimeError("Unsupported face parser: expected one image input")
+    shape = inputs[0].shape
+    if len(shape) != 4 or (isinstance(shape[1], int) and shape[1] != 3):
+        raise RuntimeError("Unsupported face parser: expected NCHW RGB input")
+    height, width = image.shape[:2]
+    # Fixed 512x512 input contract for known BiSeNet-style parser exports.
+    resized = cv2.resize(image, (512, 512), interpolation=cv2.INTER_AREA)
+    data = resized.astype(np.float32) / 255.0
+    data = (data - np.array([.485,.456,.406],np.float32)) / np.array([.229,.224,.225],np.float32)
+    data = data.transpose(2, 0, 1)[None, ...]
+    outputs = session.run(None, {inputs[0].name: data})
+    if not outputs:
+        raise RuntimeError("Face parser returned no output")
+    logits = np.asarray(outputs[0])
+    if logits.ndim != 4 or logits.shape[0] != 1 or logits.shape[1] != 19:
+        raise RuntimeError("Unsupported face parser output: expected 19-channel [1,19,H,W] logits")
+    classes = np.argmax(logits[0], axis=0).astype(np.uint8)
+    return cv2.resize(classes, (width, height), interpolation=cv2.INTER_NEAREST)
+
+
+def make_face_detail_mask(source, face_rect, model_path, session_factory=None):
+    """Return a real class-segmented foreground mask, excluding hair and neck.
+
+    Fail closed if model predicts too little facial anatomy, or its labels do
+    not overlap the OpenCV-detected face. Forehead/ear edges are feathered.
+    """
+    classes = _run_face_parser(source, model_path, session_factory=session_factory)
+    x, y, w, h = (int(v) for v in face_rect)
+    region = np.zeros(classes.shape, np.uint8)
+    pad = round(w * .08)
+    x0, y0 = max(0, x-pad), max(0, y-pad)
+    x1 = min(classes.shape[1], x+w+pad)
+    y1 = min(classes.shape[0], y+h+round(h*.12))
+    region[y0:y1, x0:x1] = 1
+    keep = (np.isin(classes, FACE_CLASSES) & (region > 0)).astype(np.float32)
+    if keep.sum() < max(100, w*h*.15):
+        raise ValueError("Face parser could not confidently isolate facial details. No texture exported.")
+    # The face parser can return disconnected noise. Keep anatomy near center.
+    count, components, stats, _ = cv2.connectedComponentsWithStats(keep.astype(np.uint8), 8)
+    if count <= 1:
+        raise ValueError("Face parser did not produce a connected facial region")
+    main = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    keep = (components == main).astype(np.float32)
+    # Near-boundary smoothing only, not an ellipse pasted over hair.
+    keep = cv2.GaussianBlur(keep, (0,0), sigmaX=2.0, sigmaY=2.0)
+    return np.clip(keep, 0, 1)
+
+
+def masked_composite(source, template, source_rect, target_rect, mask):
+    """Affine-warp a genuine face-parser mask with the facial photo."""
+    sx,sy,sw,sh = source_rect
+    tx,ty,tw,th = target_rect
+    if mask.shape != source.shape[:2]:
+        raise ValueError("Face parser mask dimensions must match source photo")
+    if min(sw,sh,tw,th) < 48:
+        raise ValueError("Detected face region too small")
+    scale_x,scale_y = tw/sw,th/sh
+    matrix = np.float32([[scale_x,0,tx-sx*scale_x],[0,scale_y,ty-sy*scale_y]])
+    height,width = template.shape[:2]
+    warped = cv2.warpAffine(source,matrix,(width,height),flags=cv2.INTER_CUBIC,
+                            borderMode=cv2.BORDER_REFLECT_101)
+    coverage = cv2.warpAffine(mask.astype(np.float32),matrix,(width,height),
+                              flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
+    coverage = np.clip(coverage,0,1)
+    output = warped.astype(np.float32)*coverage[:,:,None] + template.astype(np.float32)*(1-coverage[:,:,None])
+    return np.clip(np.rint(output),0,255).astype(np.uint8)
