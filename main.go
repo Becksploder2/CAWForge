@@ -1312,7 +1312,9 @@ func main(){
   fmt.Print(path)
   return
  }
- exe,_:=os.Executable();templateLibraryDir=filepath.Join(filepath.Dir(exe),"assets","templates");os.MkdirAll(templateLibraryDir,0755);syscall.NewLazyDLL("comctl32.dll").NewProc("InitCommonControls").Call();for _,g:=range groups{for _,s:=range g.items{values[g.name+" / "+s]=50}};inst,_,_:=instance.Call(0);class:=ptr("WWEMorphStudioNative");wc:=WNDCLASSEX{Size:uint32(unsafe.Sizeof(WNDCLASSEX{})),WndProc:syscall.NewCallback(wndproc),Instance:inst,ClassName:class,Background:6};reg.Call(uintptr(unsafe.Pointer(&wc)));hwnd,_,_=create.Call(0,uintptr(unsafe.Pointer(class)),uintptr(unsafe.Pointer(ptr("CAWForge Studio — Desktop Edition v0.9.32"))),WS_OVERLAPPEDWINDOW,100,70,1130,900,0,0,inst,0)
+ exe,_:=os.Executable();templateLibraryDir=filepath.Join(filepath.Dir(exe),"assets","templates");
+ if _,err:=os.Stat(filepath.Join(filepath.Dir(exe),"assets","models","face_parsing.onnx"));err==nil{removeHairNeck=true}
+ os.MkdirAll(templateLibraryDir,0755);syscall.NewLazyDLL("comctl32.dll").NewProc("InitCommonControls").Call();for _,g:=range groups{for _,s:=range g.items{values[g.name+" / "+s]=50}};inst,_,_:=instance.Call(0);class:=ptr("WWEMorphStudioNative");wc:=WNDCLASSEX{Size:uint32(unsafe.Sizeof(WNDCLASSEX{})),WndProc:syscall.NewCallback(wndproc),Instance:inst,ClassName:class,Background:6};reg.Call(uintptr(unsafe.Pointer(&wc)));hwnd,_,_=create.Call(0,uintptr(unsafe.Pointer(class)),uintptr(unsafe.Pointer(ptr("CAWForge Studio — Desktop Edition v0.9.32"))),WS_OVERLAPPEDWINDOW,100,70,1130,900,0,0,inst,0)
  // Startup safe mode: skip theme restoration until the user requests it.
  // Avoid a full-window STATIC bitmap: it can paint over every interactive
  // control, making the whole application appear blank/white.
@@ -1340,7 +1342,8 @@ func main(){
  ctl("STATIC","Face template: installed F/M selection",770,198,245,48,221,0);
  ctl("BUTTON","Use Installed Template Instead",770,255,245,35,222,0);
  ctl("BUTTON","Auto-pick skin base: ON",770,308,245,38,223,0);
- ctl("BUTTON","Remove hair/neck (ONNX): OFF",770,355,245,38,224,0);
+ hairButton:="Remove hair/neck (ONNX): OFF";if removeHairNeck{hairButton="Remove hair/neck (ONNX): ON"}
+ ctl("BUTTON",hairButton,770,355,245,38,224,0);
  ctl("STATIC","",425,150,320,320,205,SS_BITMAP|WS_BORDER);
  ctl("STATIC","Local AI uses the embedded WWE 2K26 master prompt, current template and ComfyUI. Output 820x820. A compatible image-editing workflow is required.",30,495,990,35,206,0);
  ctl("STATIC","LOCAL AI FACE TEXTURE (ComfyUI)",30,90,385,28,208,0);
