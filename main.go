@@ -514,6 +514,7 @@ func startTexture(){
    selectedLabel:=autoFaceLastSelected
    if selectedLabel==""{selectedLabel=filepath.Base(templatePath)}
    faceTextureStatus="Face texture saved with "+selectedLabel+" (inspect alignment): "+path
+   if !removeHair{faceTextureStatus+=" [Hair/neck removal unavailable: model not installed; original hair may remain.]"}
    if autoFaceLowConfidence{faceTextureStatus="LOW CONFIDENCE skin base: manually verify "+selectedLabel+". "+faceTextureStatus}
    faceTexturePreviewPath=path
   }
