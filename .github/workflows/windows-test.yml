@@ -6,7 +6,7 @@ on:
     paths:
       - 'main.go'
       - 'template_export_test.go'
-      - 'install_uploaded_face_templates.py','face_parsing_backend.py'
+      - 'install_uploaded_face_templates.py'
       - 'test_uploaded_face_templates.py'
       - 'face_parsing_backend.py'
       - 'test_face_parsing_backend.py'
@@ -107,7 +107,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/CAWForge | Out-Null
           Copy-Item CAWForge_Studio_Windows.exe dist/CAWForge/
           if (Test-Path assets) { Copy-Item assets dist/CAWForge/assets -Recurse }
-          foreach ($file in @('viewer.html','ai_behavior_studio.html','WWE_2K26_Master_Prompt.txt','local-engine.exe','qwen_backend.py','qwen_face_config.example.json','neutral_face_reference.py','face_template_scan.py','setup_face_scanner.ps1','install_uploaded_face_templates.py')) {
+          foreach ($file in @('viewer.html','ai_behavior_studio.html','WWE_2K26_Master_Prompt.txt','local-engine.exe','qwen_backend.py','qwen_face_config.example.json','neutral_face_reference.py','face_template_scan.py','setup_face_scanner.ps1','install_uploaded_face_templates.py','face_parsing_backend.py','FACE_PARSING_SETUP.md')) {
             if (Test-Path $file) { Copy-Item $file dist/CAWForge/ }
           }
           Write-Host 'Use installed F/M face templates. Python3, Pillow, numpy, OpenCV required on target PC.'
