@@ -160,25 +160,44 @@ def _cheek_skin_lab(image, face_rect):
 
 
 def match_template_skin(source, template, source_rect, target_rect):
-    """Match target skin palette while retaining shading and original texture.
+    """Harmonize the entire template's underlying skin with the source cheeks.
 
-    This is color adjustment, not segmentation or generative skin synthesis.
+    Unlike the previous +/-35-LAB adjustment, this transfers the *measured*
+    skin palette more completely. It preserves local pore/shadow contrast and
+    protects makeup, lips, brows and other non-skin details with a soft mask.
+    It does not invent skin texture or replace genuine hair segmentation.
     """
     source_lab = _cheek_skin_lab(source, source_rect)
     target_lab = _cheek_skin_lab(template, target_rect)
     if not np.isfinite(source_lab).all() or not np.isfinite(target_lab).all():
         raise ValueError("Invalid cheek skin color samples")
     lab = cv2.cvtColor(template, cv2.COLOR_RGB2LAB).astype(np.float32)
-    chroma_dist = np.linalg.norm(lab[:,:,1:] - target_lab[1:], axis=2)
-    similarity = np.clip((48.0 - chroma_dist)/32.0, 0, 1)
-    luminance_dist = np.abs(lab[:,:,0] - target_lab[0])
-    similarity *= np.clip((80.0 - luminance_dist)/48.0,0,1)
-    similarity = cv2.GaussianBlur(similarity.astype(np.float32),
-                                  (0,0),sigmaX=3.0)
-    delta = np.clip(source_lab-target_lab, [-35,-40,-40], [35,40,40])
-    delta[0] *= .70  # retain the template's original lighting/pores
-    adjusted = np.clip(lab + similarity[:,:,None]*delta[None,None,:],0,255)
-    return cv2.cvtColor(adjusted.astype(np.uint8),cv2.COLOR_LAB2RGB)
+
+    # Skin is identified relative to *this* template's own cheek tone.
+    # A wide, chroma-first match also picks up outer UV skin areas with
+    # different illumination rather than retaining a mismatched brown base.
+    chroma_distance = np.linalg.norm(lab[:, :, 1:] - target_lab[1:], axis=2)
+    brightness_distance = np.abs(lab[:, :, 0] - target_lab[0])
+    chroma_gate = np.clip((70.0 - chroma_distance) / 36.0, 0.0, 1.0)
+    brightness_gate = np.clip((125.0 - brightness_distance) / 65.0, 0.0, 1.0)
+    skin = chroma_gate * brightness_gate
+
+    # Do not repaint very dark non-skin detail, even when the chroma resembles
+    # the face palette. Shadows in facial pores still retain some adjustment.
+    skin *= np.clip((lab[:, :, 0] - 34.0) / 40.0, 0.0, 1.0)
+    skin = cv2.GaussianBlur(skin.astype(np.float32), (0, 0),
+                            sigmaX=4.0, sigmaY=4.0)
+    skin = np.clip(skin, 0.0, 1.0)
+
+    # LAB is stored in OpenCV 8-bit units. Transfer the actual source/target
+    # cheek difference instead of truncating the change at +/-35. Protect
+    # natural shading by transferring only 90% of the L-channel difference.
+    delta = source_lab - target_lab
+    delta[0] *= .90
+    adjusted = np.clip(lab + skin[:, :, None] * delta[None, None, :],
+                       0, 255)
+    return cv2.cvtColor(np.rint(adjusted).astype(np.uint8),
+                        cv2.COLOR_LAB2RGB)
 
 
 def select_best_skin_base(source, source_rect, template_dir, gender):
