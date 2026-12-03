@@ -14,7 +14,7 @@ HAIR_CLASS = 17
 NECK_CLASSES = (14, 15)
 
 
-def _run_face_parser(image, model_path, session_factory=None):
+def _run_face_parser(image, model_path, session_factory=None, face_rect=None):
     model = Path(model_path)
     if not model.is_file():
         raise RuntimeError("Hair/neck removal requires an installed ONNX face-parsing model; choose a compatible face_parsing.onnx or turn off removal.")
@@ -32,8 +32,22 @@ def _run_face_parser(image, model_path, session_factory=None):
     if len(shape) != 4 or (isinstance(shape[1], int) and shape[1] != 3):
         raise RuntimeError("Unsupported face parser: expected NCHW RGB input")
     height, width = image.shape[:2]
-    # Fixed 512x512 input contract for known BiSeNet-style parser exports.
-    resized = cv2.resize(image, (512, 512), interpolation=cv2.INTER_AREA)
+    # The scanner's face is often off-center or small. Parse a face-centered
+    # crop instead of reducing the entire photograph to 512x512.
+    # Caller supplies the rough detected box; default to full image only
+    # when running the raw helper directly.
+    if face_rect is None:
+        crop_x0,crop_y0,crop_x1,crop_y1 = 0,0,width,height
+    else:
+        fx,fy,fw,fh = face_rect
+        crop_x0=max(0,round(fx-fw*.35))
+        crop_y0=max(0,round(fy-fh*.40))
+        crop_x1=min(width,round(fx+fw*1.35))
+        crop_y1=min(height,round(fy+fh*1.30))
+    crop=image[crop_y0:crop_y1,crop_x0:crop_x1]
+    if crop.size == 0:
+        raise ValueError("Invalid face crop for segmentation")
+    resized = cv2.resize(crop, (512, 512), interpolation=cv2.INTER_AREA)
     data = resized.astype(np.float32) / 255.0
     data = (data - np.array([.485,.456,.406],np.float32)) / np.array([.229,.224,.225],np.float32)
     data = data.transpose(2, 0, 1)[None, ...]
@@ -44,7 +58,11 @@ def _run_face_parser(image, model_path, session_factory=None):
     if logits.ndim != 4 or logits.shape[0] != 1 or logits.shape[1] != 19:
         raise RuntimeError("Unsupported face parser output: expected 19-channel [1,19,H,W] logits")
     classes = np.argmax(logits[0], axis=0).astype(np.uint8)
-    return cv2.resize(classes, (width, height), interpolation=cv2.INTER_NEAREST)
+    restored=cv2.resize(classes,(crop_x1-crop_x0,crop_y1-crop_y0),
+                         interpolation=cv2.INTER_NEAREST)
+    full=np.zeros((height,width),np.uint8)
+    full[crop_y0:crop_y1,crop_x0:crop_x1]=restored
+    return full
 
 
 def make_face_detail_mask(source, face_rect, model_path, session_factory=None):
@@ -53,7 +71,7 @@ def make_face_detail_mask(source, face_rect, model_path, session_factory=None):
     Fail closed if model predicts too little facial anatomy, or its labels do
     not overlap the OpenCV-detected face. Forehead/ear edges are feathered.
     """
-    classes = _run_face_parser(source, model_path, session_factory=session_factory)
+    classes = _run_face_parser(source, model_path, session_factory=session_factory, face_rect=face_rect)
     x, y, w, h = (int(v) for v in face_rect)
     region = np.zeros(classes.shape, np.uint8)
     pad = round(w * .08)
