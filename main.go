@@ -1359,14 +1359,14 @@ func main(){
  ctl("EDIT","",30,430,370,48,214,WS_BORDER|ES_MULTILINE);
  ctl("STATIC","Local AI ready. Requires running ComfyUI and a compatible workflow.",30,585,980,42,215,0);
  ctl("BUTTON","Generate with Local AI",30,535,340,38,216,0);
- ctl("STATIC","OFFLINE GRAPHIC GENERATOR",30,110,650,34,301,0);
+ ctl("STATIC","BASIC PATTERN / GRAPHIC MAKER (PROCEDURAL, NOT AI)",30,110,900,34,301,0);
  ctl("STATIC","Graphic type:",30,170,170,26,302,0);
  ctl("STATIC","Describe colors, stripes, plaid, checkerboard, or stars:",30,240,790,26,303,0);
  ctl("COMBOBOX","",200,165,350,260,304,CBS_DROPDOWNLIST);
  for _,kind:=range []string{"Attire pattern","Wrestler logo","Entrance background","Wrestling sign"}{send.Call(ctrls[304],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(kind))))}
  send.Call(ctrls[304],CB_SETCURSEL,0,0)
  ctl("EDIT","Burnt orange and white plaid",30,275,650,35,305,WS_BORDER);
- ctl("STATIC","Creates patterned PNG assets locally. This is PROCEDURAL generation, not generative AI; logos contain no AI-generated lettering or characters.",30,390,980,70,306,0);
+ ctl("STATIC","Basic flat patterned PNGs only. NOT AI attire textures. Top, tights and waistband UV generation needs a genuine image-generation backend.",30,390,980,70,306,0);
  ctl("BUTTON","Generate Graphic PNG",30,330,280,42,307,0);
  ctl("STATIC","Theme:",635,734,55,24,0,0)
  ctl("COMBOBOX","",690,730,260,190,401,CBS_DROPDOWNLIST)
