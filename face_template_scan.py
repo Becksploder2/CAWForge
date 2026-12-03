@@ -181,6 +181,43 @@ def match_template_skin(source, template, source_rect, target_rect):
     return cv2.cvtColor(adjusted.astype(np.uint8),cv2.COLOR_LAB2RGB)
 
 
+def select_best_skin_base(source, source_rect, template_dir, gender):
+    """Select closest measured cheek palette among the ten user templates.
+
+    This compares colors, not gender identity or inferred demographic traits.
+    Gender here selects the user's explicitly chosen F/M template library.
+    """
+    if gender not in ("F", "M"):
+        raise ValueError("Select F or M template library")
+    template_dir = Path(template_dir)
+    folder = template_dir / ("Female" if gender == "F" else "Male")
+    sample = _cheek_skin_lab(source, source_rect)
+    ranked = []
+    for slot in range(1, 6):
+        template_path = folder / f"{gender}{slot}.png"
+        if not template_path.is_file():
+            continue
+        base = load_rgb(template_path)
+        rect, _ = locate_target(base, template_path)
+        try:
+            cheek = _cheek_skin_lab(base, rect)
+        except ValueError:
+            continue
+        # CIELAB cheek distance; lightness weighted less strongly to reduce
+        # shadows choosing the wrong base. No fabricated confidence percentage.
+        diff = cheek - sample
+        score = float(np.sqrt((.6*diff[0])**2 + diff[1]**2 + diff[2]**2))
+        ranked.append((score, template_path))
+    if not ranked:
+        raise ValueError("No usable F1-F5/M1-M5 template bases found; install the supplied template pack")
+    ranked.sort(key=lambda item: item[0])
+    score, path = ranked[0]
+    gap = (ranked[1][0] - score) if len(ranked) > 1 else None
+    return path, {"candidate_count": len(ranked), "color_distance": round(score,2),
+                  "runner_up_gap": (round(gap,2) if gap is not None else None),
+                  "low_confidence": (score > 28 or (gap is not None and gap < 3))}
+
+
 def composite(source, template, source_rect, target_rect):
     """Map detected source facial region into template, retaining external UV pixels."""
     sx, sy, sw, sh = source_rect
@@ -242,7 +279,8 @@ def landmark_composite(source, template, source_points, target_points, target_re
     return np.rint(warped*mask[:,:,None]+template*(1-mask[:,:,None])).clip(0,255).astype(np.uint8)
 
 
-def generate(photo, template_path, output, report=None, progress_dir=None):
+def generate(photo, template_path, output, report=None, progress_dir=None,
+             auto_template_dir=None, template_gender=None, face_parser_model=None):
     original = Path(photo).resolve()
     target = Path(template_path).resolve()
     destination = Path(output).resolve()
@@ -250,13 +288,20 @@ def generate(photo, template_path, output, report=None, progress_dir=None):
     if destination in (original, target, sidecar):
         raise ValueError("Output must not overwrite original photo, template, or calibration")
     source = load_rgb(original)
+    auto_match = None
+    if auto_template_dir is not None:
+        source_rect_for_selection = detect_face(source)
+        chosen, auto_match = select_best_skin_base(source, source_rect_for_selection,
+                                                   auto_template_dir, template_gender)
+        target = chosen.resolve()
+        sidecar = chosen.with_suffix(".anchors.json").resolve()
     template = load_rgb(target)
     if template.shape[0] < 256 or template.shape[1] < 256:
         raise ValueError("Selected template is too small")
     src_box = detect_face(source)
     emit_progress(progress_dir, "Source face detected", 20, source, src_box)
     target_box, mode = locate_target(template, target)
-    emit_progress(progress_dir, "Selected template loaded and inspected", 40, template, target_box)
+    emit_progress(progress_dir, "Selected " + target.stem + " template inspected", 40, template, target_box)
     # Work at fixed WWE export dimensions; source/template geometries scaled.
     height, width = template.shape[:2]
     scaled_target = (round(target_box[0]*SIZE/width), round(target_box[1]*SIZE/height),
@@ -273,6 +318,13 @@ def generate(photo, template_path, output, report=None, progress_dir=None):
         mode = "five-point calibrated alignment"
     elif source_sidecar.exists() or "landmarks" in target_info:
         raise ValueError("Both source .landmarks.json and template .anchors.json must supply landmarks")
+    elif face_parser_model is not None:
+        from face_parsing_backend import make_face_detail_mask, masked_composite
+        skin_mask = make_face_detail_mask(source, src_box, face_parser_model)
+        mask_preview = np.stack([skin_mask*255]*3, axis=2).astype(np.uint8)
+        emit_progress(progress_dir, "Hair/neck segmentation completed", 70, mask_preview)
+        rendered = masked_composite(source, matched_template, src_box, scaled_target, skin_mask)
+        mode = "ONNX face parsing and rectangle alignment"
     else:
         rendered = composite(source, matched_template, src_box, scaled_target)
     emit_progress(progress_dir, "Face aligned and blended onto template", 80, rendered)
@@ -287,6 +339,8 @@ def generate(photo, template_path, output, report=None, progress_dir=None):
         temporary.unlink(missing_ok=True)
     result = {"output": str(destination), "source_face_rect": src_box,
               "template_face_rect": scaled_target, "template_mode": mode,
+              "selected_template": str(target), "auto_template": auto_match,
+              "hair_neck_removed": bool(face_parser_model is not None and mode.startswith("ONNX")),
               "size": [SIZE, SIZE],
               "warning": (("Five-point calibration used. " if mode == "five-point calibrated alignment" else "Face-rectangle mapping is not eye/nose/mouth landmark calibration. ") + 
                           "Skin underlayer auto-matched from cheek samples (not generative inpainting). Inspect in WWE 2K26; 3D accessories require separate assets. "
@@ -307,9 +361,14 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--report")
     parser.add_argument("--progress-dir", help="Optional live stage previews for CAWForge GUI")
+    parser.add_argument("--auto-template-dir", help="Use closest of installed F1-F5/M1-M5 skin bases")
+    parser.add_argument("--template-gender", choices=["F","M"], help="Chosen F/M library for automatic skin-base selection")
+    parser.add_argument("--face-parser-model", help="Compatible 19-class ONNX face parser; required for actual hair/neck removal")
     args = parser.parse_args()
     try:
-        print(json.dumps(generate(args.photo, args.template, args.output, args.report, args.progress_dir)))
+        print(json.dumps(generate(args.photo, args.template, args.output, args.report,
+                                  args.progress_dir, args.auto_template_dir,
+                                  args.template_gender, args.face_parser_model)))
     except (ValueError, RuntimeError, OSError, cv2.error) as exc:
         parser.exit(1, "Face scan failed: " + str(exc) + "\n")
 
