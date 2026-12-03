@@ -12,6 +12,15 @@ It must not claim to remove hair while using the older oval compositor.
 
 ## Enable hair/neck removal on Windows
 
+**Simplest option:** after extracting `CAWForge-Windows-Test`, double-click
+`Enable Hair Removal.cmd` once. It installs ONNX Runtime, downloads the
+published ResNet18 model, verifies its GitHub release SHA-256, validates the
+19-class ONNX input/output contract, and places it in
+`assets/models/face_parsing.onnx`. Restart CAWForge. The removal toggle
+should then start **ON**. This requires network access for installation.
+
+The steps below are an alternative manual method:
+
 1. Install CAWForge-Windows-Test (the full test artifact) in a new folder, and
    copy the ten reference images from the previously supplied
    CAWForge-Real-Face-Templates.zip into its assets/templates folders.
