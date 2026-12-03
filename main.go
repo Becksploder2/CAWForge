@@ -518,6 +518,7 @@ func startTexture(){
   home,_:=os.UserHomeDir()
   if home==""{home=os.TempDir()}
   suffix:=selectedGender+strconv.Itoa(selectedNumber)
+  if useAuto{suffix="auto"+selectedGender}
   if customFaceScanTemplate!=""{suffix="customUV"}
   filename:=strings.TrimSuffix(filepath.Base(photo),filepath.Ext(photo))+"_"+suffix+"_face_texture_820.png"
   // Documents may be redirected to OneDrive or unavailable on some machines.
