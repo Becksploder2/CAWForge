@@ -109,10 +109,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/CAWForge | Out-Null
           Copy-Item CAWForge_Studio_Windows.exe dist/CAWForge/
           if (Test-Path assets) { Copy-Item assets dist/CAWForge/assets -Recurse }
-          foreach ($file in @('viewer.html','ai_behavior_studio.html','WWE_2K26_Master_Prompt.txt','local-engine.exe','qwen_backend.py','qwen_face_config.example.json','neutral_face_reference.py','face_template_scan.py','setup_face_scanner.ps1','install_uploaded_face_templates.py','face_parsing_backend.py','FACE_PARSING_SETUP.md' ,'setup_face_parser.ps1','Enable Hair Removal.cmd')) {
+          foreach ($file in @('viewer.html','ai_behavior_studio.html','neutral_face_reference.py','face_template_scan.py','setup_face_scanner.ps1','install_uploaded_face_templates.py','face_parsing_backend.py','FACE_PARSING_SETUP.md','setup_face_parser.ps1','Enable Hair Removal.cmd')) {
             if (Test-Path $file) { Copy-Item $file dist/CAWForge/ }
           }
-          Write-Host 'Use installed F/M face templates. Python3, Pillow, numpy, OpenCV required on target PC.'
+          Write-Host 'Face Texture Studio uses the built-in face scanner/ONNX pipeline. Standalone test ZIP still needs a local scanner runtime; use offline installer for self-contained distribution.'
       - name: Upload test ZIP (not a public release)
         uses: actions/upload-artifact@v5
         with:
