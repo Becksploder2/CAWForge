@@ -133,6 +133,54 @@ def locate_target(template, template_path):
             'face_rect [x,y,width,height] (0..1). No output produced.') from exc
 
 
+def _cheek_skin_lab(image, face_rect):
+    """Robust cheek samples, avoiding eyes, brows, lips, hair and image edges."""
+    x, y, w, h = (int(v) for v in face_rect)
+    if min(w, h) < 48:
+        raise ValueError("Face region too small to sample skin tone")
+    lab = cv2.cvtColor(image, cv2.COLOR_RGB2LAB).astype(np.float32)
+    samples = []
+    # Cheeks below eyes and above mouth, on both sides of the face.
+    for cx, cy in ((.25, .57), (.75, .57), (.31, .66), (.69, .66)):
+        px, py = x + round(cx*w), y + round(cy*h)
+        radius = max(2, round(min(w, h)*.035))
+        left, right = max(0,px-radius), min(image.shape[1],px+radius+1)
+        top, bottom = max(0,py-radius), min(image.shape[0],py+radius+1)
+        patch = lab[top:bottom,left:right,:].reshape(-1,3)
+        if len(patch) < 12:
+            continue
+        luminance = patch[:,0]
+        lo, hi = np.percentile(luminance, [25,75])
+        useful = patch[(luminance >= lo) & (luminance <= hi)]
+        if len(useful) > 10:
+            samples.append(np.median(useful,axis=0))
+    if len(samples) < 2:
+        raise ValueError("Unable to sample clean cheek skin; choose a clearer face photograph")
+    return np.median(np.stack(samples),axis=0)
+
+
+def match_template_skin(source, template, source_rect, target_rect):
+    """Match target skin palette while retaining shading and original texture.
+
+    This is color adjustment, not segmentation or generative skin synthesis.
+    """
+    source_lab = _cheek_skin_lab(source, source_rect)
+    target_lab = _cheek_skin_lab(template, target_rect)
+    if not np.isfinite(source_lab).all() or not np.isfinite(target_lab).all():
+        raise ValueError("Invalid cheek skin color samples")
+    lab = cv2.cvtColor(template, cv2.COLOR_RGB2LAB).astype(np.float32)
+    chroma_dist = np.linalg.norm(lab[:,:,1:] - target_lab[1:], axis=2)
+    similarity = np.clip((48.0 - chroma_dist)/32.0, 0, 1)
+    luminance_dist = np.abs(lab[:,:,0] - target_lab[0])
+    similarity *= np.clip((80.0 - luminance_dist)/48.0,0,1)
+    similarity = cv2.GaussianBlur(similarity.astype(np.float32),
+                                  (0,0),sigmaX=3.0)
+    delta = np.clip(source_lab-target_lab, [-35,-40,-40], [35,40,40])
+    delta[0] *= .70  # retain the template's original lighting/pores
+    adjusted = np.clip(lab + similarity[:,:,None]*delta[None,None,:],0,255)
+    return cv2.cvtColor(adjusted.astype(np.uint8),cv2.COLOR_LAB2RGB)
+
+
 def composite(source, template, source_rect, target_rect):
     """Map detected source facial region into template, retaining external UV pixels."""
     sx, sy, sw, sh = source_rect
@@ -216,15 +264,17 @@ def generate(photo, template_path, output, report=None, progress_dir=None):
     scaled_template = cv2.resize(template, (SIZE, SIZE), interpolation=cv2.INTER_AREA)
     source_sidecar = original.with_suffix(".landmarks.json")
     target_info = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.exists() else {}
+    matched_template = match_template_skin(source, scaled_template, src_box, scaled_target)
+    emit_progress(progress_dir, "Under-skin auto-matched to reference cheeks", 60, matched_template)
     if source_sidecar.exists() and "landmarks" in target_info:
         source_points = read_landmarks(source_sidecar, source.shape)
         target_points = read_landmarks(sidecar, scaled_template.shape)
-        rendered = landmark_composite(source, scaled_template, source_points, target_points, scaled_target)
+        rendered = landmark_composite(source, matched_template, source_points, target_points, scaled_target)
         mode = "five-point calibrated alignment"
     elif source_sidecar.exists() or "landmarks" in target_info:
         raise ValueError("Both source .landmarks.json and template .anchors.json must supply landmarks")
     else:
-        rendered = composite(source, scaled_template, src_box, scaled_target)
+        rendered = composite(source, matched_template, src_box, scaled_target)
     emit_progress(progress_dir, "Face aligned and blended onto template", 80, rendered)
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Do not create a partially written file on failure.
@@ -239,7 +289,7 @@ def generate(photo, template_path, output, report=None, progress_dir=None):
               "template_face_rect": scaled_target, "template_mode": mode,
               "size": [SIZE, SIZE],
               "warning": (("Five-point calibration used. " if mode == "five-point calibrated alignment" else "Face-rectangle mapping is not eye/nose/mouth landmark calibration. ") + 
-                          "Inspect in WWE 2K26; 3D accessories require separate assets. "
+                          "Skin underlayer auto-matched from cheek samples (not generative inpainting). Inspect in WWE 2K26; 3D accessories require separate assets. "
                           "SmartAdapt inference is not enabled.")}
     if report:
         report_path = Path(report).resolve()
