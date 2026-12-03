@@ -342,6 +342,11 @@ func generateTexture(photoPath,outPath,templatePath,progressDir string,autoTempl
  hasFrozen:=false
  if info,err:=os.Stat(frozen);err==nil&&!info.IsDir(){hasFrozen=true}
  if !hasFrozen {
+  // A release installation must never accidentally depend on system Python
+  // if the bundled scanner DLLs were deleted or antivirus-quarantined.
+  if _,markerErr:=os.Stat(filepath.Join(appDir,"offline_bundle_manifest.json"));markerErr==nil{
+   return fmt.Errorf("CAWForge offline installation is incomplete: bundled face-scanner.exe missing. Reinstall using the full offline setup executable")
+  }
   if _,err:=os.Stat(script);err!=nil{return fmt.Errorf("neither bundled face-scanner.exe nor face_template_scan.py is installed: %w",err)}
  }
  ctx,cancel:=context.WithTimeout(context.Background(),180*time.Second)
