@@ -42,10 +42,13 @@ def install(archive, app_dir):
             if info.file_size > 10_000_000:
                 raise ValueError(f"{slot} unexpectedly large")
             data = zipped.read(info)
-            with Image.open(io.BytesIO(data)) as image:
-                if image.format != "PNG" or image.size != (820, 820):
-                    raise ValueError(f"{slot}: expected an 820x820 PNG")
-                image.verify()
+            try:
+                with Image.open(io.BytesIO(data)) as image:
+                    if image.format != "PNG" or image.size != (820, 820):
+                        raise ValueError(f"{slot}: expected an 820x820 PNG")
+                    image.verify()
+            except (OSError, SyntaxError) as exc:
+                raise ValueError(f"{slot}: invalid or corrupt PNG image") from exc
             verified[slot] = (data, label, box, filename)
 
     backup = template_dir / "backups" / ("before-real-templates-" + time.strftime("%Y%m%d-%H%M%S"))
