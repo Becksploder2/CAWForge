@@ -257,7 +257,8 @@ def read_landmarks(path, shape):
     return points
 
 
-def landmark_composite(source, template, source_points, target_points, target_rect):
+def landmark_composite(source, template, source_points, target_points, target_rect,
+                       segmented_mask=None):
     """Fit actual calibrated facial features, reject inconsistent alignment."""
     matrix, _ = cv2.estimateAffinePartial2D(source_points, target_points, method=cv2.LMEDS)
     if matrix is None or not np.isfinite(matrix).all():
@@ -273,6 +274,12 @@ def landmark_composite(source, template, source_points, target_points, target_re
     mask = np.zeros((height,width),np.float32)
     cv2.ellipse(mask,(x+w//2,y+h//2),(w//2,h//2),0,0,360,1,-1)
     mask = cv2.GaussianBlur(mask,(0,0),max(3,w*.045))*valid
+    if segmented_mask is not None:
+        if segmented_mask.shape != source.shape[:2]:
+            raise ValueError("Segmentation mask must match source dimensions")
+        detail = cv2.warpAffine(segmented_mask.astype(np.float32),matrix,
+                                 (width,height),flags=cv2.INTER_LINEAR)
+        mask *= np.clip(detail,0,1)
     bounded = np.zeros_like(mask)
     bounded[max(0,y):y+h,max(0,x):x+w] = 1
     mask *= bounded
@@ -314,8 +321,16 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
     if source_sidecar.exists() and "landmarks" in target_info:
         source_points = read_landmarks(source_sidecar, source.shape)
         target_points = read_landmarks(sidecar, scaled_template.shape)
-        rendered = landmark_composite(source, matched_template, source_points, target_points, scaled_target)
-        mode = "five-point calibrated alignment"
+        detail_mask = None
+        if face_parser_model is not None:
+            from face_parsing_backend import make_face_detail_mask
+            detail_mask = make_face_detail_mask(source, src_box, face_parser_model)
+            preview = np.repeat((detail_mask*255).astype(np.uint8)[:,:,None],3,axis=2)
+            emit_progress(progress_dir, "Hair/neck segmentation completed", 70, preview)
+        rendered = landmark_composite(source, matched_template, source_points, target_points,
+                                      scaled_target, segmented_mask=detail_mask)
+        mode = ("ONNX face parsing and calibrated landmarks" if detail_mask is not None
+                else "five-point calibrated alignment")
     elif source_sidecar.exists() or "landmarks" in target_info:
         raise ValueError("Both source .landmarks.json and template .anchors.json must supply landmarks")
     elif face_parser_model is not None:
