@@ -142,10 +142,6 @@ var currentTab=0
 var graphicBusy bool
 var graphicStatus string
 const WM_GRAPHIC_DONE=0x8005
-const WM_AI_DONE=0x8006
-var aiBusy bool
-var aiResult string
-var aiOutput string
 const WM_TEXTURE_DONE=0x8004
 const WM_TEXTURE_PREVIEW_READY=0x8008
 const WM_TEXTURE_PROGRESS=0x800B
@@ -454,52 +450,6 @@ func applyTexturePreview(){
 }
 
 
-func runAITexture(){
- if aiBusy{return}
- if imagePath==""{set(215,"Import a reference photo before running local AI.");return}
- exe,err:=os.Executable();if err!=nil{set(215,"Cannot locate application: "+err.Error());return}
- dir:=filepath.Dir(exe)
- workflow:=strings.TrimSpace(txt(211))
- if workflow==""{workflow=filepath.Join(dir,"workflow_api.json")}
- tmpl:=strings.TrimSpace(txt(23))
- if tmpl==""{tmpl=gender+strconv.Itoa(template)}
- photo:=imagePath
- aiBusy=true
- set(215,"Checking local AI dependencies in background...")
- go func(){
-  var result,outputPath string
-  engine:=filepath.Join(dir,"local-engine.exe")
-  if _,err:=os.Stat(engine);err!=nil{
-   result="Local AI is unavailable: local-engine.exe is not installed. Standard face texture generation remains available."
-  }else if _,err:=os.Stat(workflow);err!=nil{
-   result="Local AI workflow not found. Standard face texture generation remains available."
-  }else{
-   home,_:=os.UserHomeDir()
-   if home==""{home=os.TempDir()}
-   outdir:=filepath.Join(home,"Documents","CAWForge","FaceTextures")
-   if err:=os.MkdirAll(outdir,0755);err!=nil{
-    result="Cannot create AI output folder: "+err.Error()
-   }else{
-    out:=filepath.Join(outdir,fmt.Sprintf("WWE_Face_%s_%d.png",tmpl,time.Now().UnixNano()))
-    ctx,cancel:=context.WithTimeout(context.Background(),3*time.Minute)
-    defer cancel()
-    cmd:=quietBackgroundProcess(exec.CommandContext(ctx,engine,photo,tmpl,workflow,out))
-    output,err:=cmd.CombinedOutput()
-    if ctx.Err()==context.DeadlineExceeded{
-     result="Local AI timed out after 3 minutes. The worker was stopped; the main window remains usable."
-    }else if err!=nil{
-     detail:=string(output);if len(detail)>600{detail=detail[:600]}
-     result="Local AI failed: "+err.Error()+" "+detail
-    }else{
-     result="Saved 820 x 820: "+out
-     outputPath=out
-    }
-   }
-  }
-  matchMu.Lock();aiResult=result;aiOutput=outputPath;matchMu.Unlock()
-  postMessage.Call(hwnd,WM_AI_DONE,0,0)
- }()
-}
 func minInt(a,b int)int{if a<b{return a};return b}
 
 func traceTexture(event string){
@@ -557,7 +507,7 @@ func startTexture(){
    }
    path=candidate;err=nil;break
   }
-  if err!=nil{traceTexture("Texture error: "+err.Error())}else{traceTexture("Texture saved: "+path);_ = writeFacePrompt(path)}
+  if err!=nil{traceTexture("Texture error: "+err.Error())}else{traceTexture("Texture saved: "+path)}
   matchMu.Lock()
   if err!=nil{faceTextureStatus="Texture failed: "+err.Error();faceTexturePreviewPath=""}else{
    selectedLabel:=autoFaceLastSelected
@@ -749,7 +699,7 @@ func switchTab(n int){
  }
  for i:=0;i<12;i++{if v:=ctrls[50+i];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==0)))}}
  for i:=0;i<8;i++{for _,id:=range []int{100+i,110+i,120+i}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==0)))}}}
- for _,id:=range []int{201,203,204,205,206,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,224}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==1)))}}
+ for _,id:=range []int{201,203,204,205,206,208,215,217,218,219,220,221,222,223,224}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==1)))}}
  for _,id:=range []int{301,302,303,304,305,306,307}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==2)))}}
 }
 
@@ -1121,8 +1071,6 @@ case WM_MATCH_DONE:
  if best!="" && strings.HasPrefix(best,gender){n,_:=strconv.Atoi(best[1:]);template=n;send.Call(ctrls[3],CB_SETCURSEL,uintptr(n-1),0);set(23,best);for key,value:=range estimated{values[key]=value};drawGroup();updateMorphPreview()};set(41,message);if matchQueued{matchQueued=false;matchPhoto()};return 0
 case WM_GRAPHIC_DONE:
  matchMu.Lock();status:=graphicStatus;matchMu.Unlock();graphicBusy=false;set(306,status);return 0
-case WM_AI_DONE:
- matchMu.Lock();status,path:=aiResult,aiOutput;matchMu.Unlock();aiBusy=false;set(215,status);if path!=""{showTexturePreview(path)};return 0
 case WM_EXPORT_DONE:
  matchMu.Lock();status:=exportStatus;matchMu.Unlock()
  morphExportBusy=false;set(25,status);return 0
@@ -1181,7 +1129,7 @@ case WM_COMMAND:
   sel,_,_:=send.Call(ctrls[401],CB_GETCURSEL,0,0)
   if sel<6{themeIndex=int(sel);loadTheme()}else if themeCustomPath!=""{themeIndex=6;loadTheme()}else{themePicker=true;beginPicker(false)}
  }
- case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==223:autoFaceTemplate=!autoFaceTemplate;if autoFaceTemplate{set(223,"Auto-pick skin base: ON")}else{set(223,"Auto-pick skin base: OFF (manual selection)");set(203,"Manual F/M skin base selected.")};case id==224:removeHairNeck=!removeHairNeck;if removeHairNeck{set(224,"Remove hair/neck (ONNX): ON")}else{set(224,"Remove hair/neck (ONNX): OFF")};case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,"Face template: installed F/M selection");set(203,"Using installed face scan template.");case id==216:runAITexture();case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};refreshFaceBaseSelector();set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Template library mode: "+genderMode+". Auto currently uses the selected library; photo classifier not installed.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";refreshFaceBaseSelector();send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";refreshFaceBaseSelector();send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=5{return 0};template=int(sel)+1;autoFaceTemplate=false;set(223,"Auto-pick skin base: OFF (manual selection)");set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();/* Legacy 20-slot grid importer retired; replacement template pack is authoritative. */case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
+ case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==223:autoFaceTemplate=!autoFaceTemplate;if autoFaceTemplate{set(223,"Auto-pick skin base: ON")}else{set(223,"Auto-pick skin base: OFF (manual selection)");set(203,"Manual F/M skin base selected.")};case id==224:removeHairNeck=!removeHairNeck;if removeHairNeck{set(224,"Remove hair/neck (ONNX): ON")}else{set(224,"Remove hair/neck (ONNX): OFF")};case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,"Face template: installed F/M selection");set(203,"Using installed face scan template.");case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};refreshFaceBaseSelector();set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Template library mode: "+genderMode+". Auto currently uses the selected library; photo classifier not installed.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";refreshFaceBaseSelector();send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";refreshFaceBaseSelector();send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=5{return 0};template=int(sel)+1;autoFaceTemplate=false;set(223,"Auto-pick skin base: OFF (manual selection)");set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();/* Legacy 20-slot grid importer retired; replacement template pack is authoritative. */case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
 
 const currentVersion="v0.9.32"
 const releaseEndpoint="https://api.github.com/repos/Becksploder2/CAWForge/releases/latest"
@@ -1379,26 +1327,9 @@ func main(){
  hairButton:="Remove hair/neck (ONNX): OFF";if removeHairNeck{hairButton="Remove hair/neck (ONNX): ON"}
  ctl("BUTTON",hairButton,770,355,245,38,224,0);
  ctl("STATIC","",425,150,320,320,205,SS_BITMAP|WS_BORDER);
- ctl("STATIC","Local AI uses the embedded WWE 2K26 master prompt, current template and ComfyUI. Output 820x820. A compatible image-editing workflow is required.",30,495,990,35,206,0);
- ctl("STATIC","LOCAL AI FACE TEXTURE (ComfyUI)",30,90,385,28,208,0);
- ctl("STATIC","API workflow JSON:",30,145,270,24,209,0);
- ctl("STATIC","Makeup:",30,191,120,24,210,0);
- ctl("EDIT","workflow_api.json",160,140,240,30,211,WS_BORDER);
- ctl("COMBOBOX","",160,186,240,160,212,CBS_DROPDOWNLIST);
- for _,v:=range []string{"Keep reference appearance","Preserve makeup","Natural / no makeup"}{send.Call(ctrls[212],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(v))))}
- send.Call(ctrls[212],CB_SETCURSEL,0,0)
- ctl("COMBOBOX","",160,228,240,160,213,CBS_DROPDOWNLIST);
- for _,v:=range []string{"Skin-tone background","Transparent background","Seamless skin fill"}{send.Call(ctrls[213],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(v))))}
- send.Call(ctrls[213],CB_SETCURSEL,0,0)
- ctl("EDIT","",30,430,370,48,214,WS_BORDER|ES_MULTILINE);
- ctl("STATIC","Optional external ComfyUI generation is not bundled with CAWForge's offline face scanner.",30,585,980,42,215,0);
- ctl("BUTTON","Optional ComfyUI AI (external)",30,535,340,38,216,0);
- if exe,err:=os.Executable();err==nil {
-  if _,e:=os.Stat(filepath.Join(filepath.Dir(exe),"offline_bundle_manifest.json"));e==nil{
-   u.NewProc("EnableWindow").Call(ctrls[216],0)
-   set(215,"Offline edition: face scanning, template auto-pick, skin matching, and ONNX hair removal are bundled. Optional ComfyUI AI editor is not included.")
-  }
- }
+ ctl("STATIC","BUILT-IN FACE TEXTURE PROCESSING",30,90,395,28,208,0);
+ ctl("STATIC","Uses your reference photo, F/M skin-base auto-selection, cheek skin-tone matching, and genuine ONNX face segmentation when installed. No separate image-generation server or prompt workflow.",30,475,985,64,206,0);
+ ctl("STATIC","Import a face photo, choose F/M, then click Generate 820 x 820 Face Texture above. Monitor actual stages in the live preview.",30,550,990,58,215,0);
  ctl("STATIC","BASIC PATTERN / GRAPHIC MAKER (PROCEDURAL, NOT AI)",30,110,900,34,301,0);
  ctl("STATIC","Graphic type:",30,170,170,26,302,0);
  ctl("STATIC","Describe colors, stripes, plaid, checkerboard, or stars:",30,240,790,26,303,0);
