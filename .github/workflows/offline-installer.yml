@@ -98,6 +98,11 @@ jobs:
             if (Test-Path $file) { Copy-Item $file dist/CAWForge/ -Force }
           }
           Copy-Item THIRD_PARTY_NOTICES.txt dist/CAWForge/ -Force
+          # The original gray morph screenshots are not in source control.
+          # Keep their independent home ready without substituting UV skin PNGs.
+          New-Item -ItemType Directory -Force -Path dist/CAWForge/assets/morph-templates/Male | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/CAWForge/assets/morph-templates/Female | Out-Null
+          Copy-Item MORPH_VS_FACE_TEMPLATE_LIBRARIES.md dist/CAWForge/assets/morph-templates/README.md -Force
           $releaseManifest = @{
             build = 'experimental-offline'
             bundled_scanner = 'face-scanner/face-scanner.exe'
