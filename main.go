@@ -334,27 +334,37 @@ func quietBackgroundProcess(cmd *exec.Cmd)*exec.Cmd{
 }
 func generateTexture(photoPath,outPath,templatePath,progressDir string,autoTemplate bool,genderCode string,faceParserModel string)error{
  exe,err:=os.Executable();if err!=nil{return err}
- script:=filepath.Join(filepath.Dir(exe),"face_template_scan.py")
- if _,err:=os.Stat(script);err!=nil{return fmt.Errorf("face_template_scan.py is missing next to CAWForge.exe: %w",err)}
- ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second)
+ appDir:=filepath.Dir(exe)
+ script:=filepath.Join(appDir,"face_template_scan.py")
+ // Release installer includes a frozen scanner with its own OpenCV/ONNX
+ // runtime. Prefer it over whatever Python the computer happens to have.
+ frozen:=filepath.Join(appDir,"face-scanner","face-scanner.exe")
+ hasFrozen:=false
+ if info,err:=os.Stat(frozen);err==nil&&!info.IsDir(){hasFrozen=true}
+ if !hasFrozen {
+  if _,err:=os.Stat(script);err!=nil{return fmt.Errorf("neither bundled face-scanner.exe nor face_template_scan.py is installed: %w",err)}
+ }
+ ctx,cancel:=context.WithTimeout(context.Background(),180*time.Second)
  defer cancel()
- args:=[]string{script,"--photo",photoPath,"--template",templatePath,"--output",outPath,"--progress-dir",progressDir}
+ args:=[]string{"--photo",photoPath,"--template",templatePath,"--output",outPath,"--progress-dir",progressDir}
  if autoTemplate {args=append(args,"--auto-template-dir",templateLibraryDir,"--template-gender",genderCode)}
  if faceParserModel!="" {args=append(args,"--face-parser-model",faceParserModel)}
- localPython:=filepath.Join(filepath.Dir(exe),".face-scan-venv","Scripts","python.exe")
+ localPython:=filepath.Join(appDir,".face-scan-venv","Scripts","python.exe")
  var cmd *exec.Cmd
- if _,e:=os.Stat(localPython);e==nil{
-  cmd=quietBackgroundProcess(exec.CommandContext(ctx,localPython,args...))
+ if hasFrozen{
+  cmd=quietBackgroundProcess(exec.CommandContext(ctx,frozen,args...))
+ }else if _,e:=os.Stat(localPython);e==nil{
+  cmd=quietBackgroundProcess(exec.CommandContext(ctx,localPython,append([]string{script},args...)...))
  }else{
-  cmd=quietBackgroundProcess(exec.CommandContext(ctx,"py",append([]string{"-3"},args...)...))
+  cmd=quietBackgroundProcess(exec.CommandContext(ctx,"py",append([]string{"-3",script},args...)...))
  }
  stop:=make(chan struct{})
  done:=make(chan struct{})
  go watchTextureProgress(progressDir,stop,done)
  logs,err:=cmd.CombinedOutput()
- if err!=nil && errors.Is(err,exec.ErrNotFound) && cmd.Path!=localPython{
-  // Support Python installations without the Windows py launcher.
-  cmd=quietBackgroundProcess(exec.CommandContext(ctx,"python",args...))
+ if err!=nil && errors.Is(err,exec.ErrNotFound) && !hasFrozen && cmd.Path!=localPython{
+  // Developer/source checkouts without the Windows py launcher.
+  cmd=quietBackgroundProcess(exec.CommandContext(ctx,"python",append([]string{script},args...)...))
   logs,err=cmd.CombinedOutput()
  }
  close(stop)
@@ -362,7 +372,7 @@ func generateTexture(photoPath,outPath,templatePath,progressDir string,autoTempl
  if ctx.Err()!=nil{return fmt.Errorf("face scanner timed out: %w",ctx.Err())}
  if err!=nil{
   message:=strings.TrimSpace(string(logs))
-  if message==""{message="Install Python 3 plus numpy, Pillow and opencv-python, or check face_template_scan.py."}
+  if message==""{message="Bundled face scanner failed. Reinstall CAWForge or check Windows event logs."}
   return fmt.Errorf("face template scan failed: %v: %s",err,message)
  }
  // The Python process prints JSON with the exact template actually chosen.
