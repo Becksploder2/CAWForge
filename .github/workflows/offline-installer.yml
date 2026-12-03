@@ -98,6 +98,17 @@ jobs:
             if (Test-Path $file) { Copy-Item $file dist/CAWForge/ -Force }
           }
           Copy-Item THIRD_PARTY_NOTICES.txt dist/CAWForge/ -Force
+          $releaseManifest = @{
+            build = 'experimental-offline'
+            bundled_scanner = 'face-scanner/face-scanner.exe'
+            model = 'assets/models/face_parsing.onnx'
+            model_sha256 = '0d9bd318e46987c3bdbfacae9e2c0f461cae1c6ac6ea6d43bbe541a91727e33f'
+            template_pack_sha256 = '09bfd02e8e67aa84ea9aaa50b5e4813d324fafeae8969146dbe0e6867e38fae9'
+            template_count = 10
+            requires_external_python = $false
+            requires_first_run_model_download = $false
+          }
+          $releaseManifest | ConvertTo-Json | Set-Content -Encoding utf8 dist/CAWForge/offline_bundle_manifest.json
       - name: Run real frozen face scan with bundled model and template
         shell: pwsh
         run: |
@@ -133,7 +144,7 @@ jobs:
           $install = Join-Path $env:TEMP 'CAWForge-release-install-test'
           & $installer.FullName /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$install"
           if ($LASTEXITCODE -ne 0) { throw 'Silent installation failed' }
-          foreach ($required in @('CAWForge_Studio_Windows.exe','face-scanner/face-scanner.exe','assets/models/face_parsing.onnx','assets/templates/Female/F1.png','assets/templates/Male/M5.png')) {
+          foreach ($required in @('CAWForge_Studio_Windows.exe','face-scanner/face-scanner.exe','assets/models/face_parsing.onnx','assets/templates/Female/F1.png','assets/templates/Male/M5.png','offline_bundle_manifest.json')) {
             if (!(Test-Path (Join-Path $install $required))) { throw "Installer omitted $required" }
           }
           & (Join-Path $install 'face-scanner/face-scanner.exe') --help
