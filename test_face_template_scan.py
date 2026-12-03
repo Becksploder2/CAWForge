@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 import numpy as np
 from PIL import Image
-from face_template_scan import composite, parse_anchors, generate, emit_progress, match_template_skin
+from face_template_scan import composite, parse_anchors, generate, emit_progress, match_template_skin, select_best_skin_base
 
 
 class FaceTemplateScanTests(unittest.TestCase):
@@ -18,6 +18,30 @@ class FaceTemplateScanTests(unittest.TestCase):
                            (360, 250, 240, 260))
         self.assertTrue(np.all(actual[0, 0] == 70))
         self.assertTrue(actual[375, 480, 0] > 160)
+
+    def test_auto_skin_base_prefers_closest_cheek_tone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            female = root/"Female"
+            female.mkdir()
+            photo = np.full((650,650,3),(185,121,95),dtype=np.uint8)
+            for idx,rgb in enumerate([(185,121,95),(55,40,35),(235,180,135),
+                                      (90,65,45),(170,90,65)],start=1):
+                dest=female/f"F{idx}.png"
+                Image.new("RGB",(820,820),rgb).save(dest)
+                dest.with_suffix(".anchors.json").write_text(json.dumps({
+                    "face_rect":[.2,.2,.6,.6]
+                }))
+            best,details=select_best_skin_base(photo,(100,80,440,440),root,"F")
+            self.assertEqual(best.name,"F1.png")
+            self.assertEqual(details["candidate_count"],5)
+            self.assertFalse(details["low_confidence"])
+
+    def test_auto_base_requires_valid_library(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError,"No usable"):
+                select_best_skin_base(np.full((300,300,3),120,np.uint8),
+                                      (30,30,240,240),folder,"F")
 
     def test_under_skin_matches_reference_cheeks_not_flat_paint(self):
         source = np.full((400,400,3), (186, 118, 91), np.uint8)
