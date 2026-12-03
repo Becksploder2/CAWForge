@@ -116,7 +116,7 @@ var postMessage=u.NewProc("PostMessageW")
 var ctrls=map[int]uintptr{}
 var gender="F"
 var genderMode="Auto"
-var template=10
+var template=1
 var active="Head"
 var imagePath=""
 var customFaceScanTemplate=""
@@ -198,15 +198,12 @@ func scanIndex()(Index,string){
  if raw,err:=os.ReadFile(filepath.Join(templateLibraryDir,"calibration_index.json"));err==nil{_ = json.Unmarshal(raw,&old)}
  cache:=map[string]Fingerprint{}
  for _,entry:=range old.Entries{cache[entry.ID]=entry}
- for _,g:=range []string{"M","F"}{for n:=1;n<=21;n++{if g=="M"&&n==21{continue}
+ for _,g:=range []string{"M","F"}{for n:=1;n<=5;n++{
   id:=fmt.Sprintf("%s%d",g,n)
-  for _,ext:=range []string{".png",".jpg",".jpeg",".gif"}{
-   path:=filepath.Join(templateLibraryDir,id+ext)
-   if _,err:=os.Stat(path);err!=nil{
-    folder:="Male";if g=="F"{folder="Female"}
-    path=filepath.Join(templateLibraryDir,folder,id+ext)
-    if _,err:=os.Stat(path);err!=nil{continue}
-   }
+  for _,ext:=range []string{".png"}{
+   folder:="Male";if g=="F"{folder="Female"}
+   path:=filepath.Join(templateLibraryDir,folder,id+ext)
+   if _,err:=os.Stat(path);err!=nil{continue}
    stat,err:=os.Stat(path);if err!=nil{skipped++;continue}
    if previous,ok:=cache[id];ok && previous.File==path && previous.Size==stat.Size() && previous.Modified==stat.ModTime().UnixNano() && len(previous.Features)==256{
     next.Entries=append(next.Entries,previous);reused++;break
@@ -216,10 +213,10 @@ func scanIndex()(Index,string){
   }
  }}
  raw,_:=json.MarshalIndent(next,"","  ");_ = os.WriteFile(filepath.Join(templateLibraryDir,"calibration_index.json"),raw,0644)
- if len(next.Entries)==0{return next,"Library is empty. Add M1-M20 or F1-F20 reference screenshots; no calibration performed."};return next,fmt.Sprintf("Ready: %d/40 templates (%d loaded from cache, %d unreadable).",len(next.Entries),reused,skipped)
+ if len(next.Entries)==0{return next,"No replacement templates installed. Copy F1-F5/M1-M5 into assets/templates/Female and Male."};return next,fmt.Sprintf("Ready: %d/10 replacement templates (%d cached, %d unreadable).",len(next.Entries),reused,skipped)
 }
 func beginCalibration(){
- if calibrationRunning{return};calibrationRunning=true;set(41,"Indexing available M1-M20 and F1-F20 screenshots...")
+ if calibrationRunning{return};calibrationRunning=true;set(41,"Indexing F1-F5 and M1-M5 replacement templates...")
  go func(){next,msg:=scanIndex();calMu.Lock();index=next;calibrationMessage=msg;calMu.Unlock();postMessage.Call(hwnd,WM_CAL_DONE,0,0)}()
 }
 func matchPhoto(){
@@ -270,16 +267,12 @@ func resolveFaceTextureTemplate(g string,n int)(string,error){
   return customFaceScanTemplate,nil
  }
  if g!="F" && g!="M"{return "",fmt.Errorf("choose Male or Female templates first")}
- if n<1||n>20{return "",fmt.Errorf("template number %d is unsupported",n)}
+ if n<1||n>5{return "",fmt.Errorf("template number %d is unsupported; select 1-5",n)}
  id:=fmt.Sprintf("%s%d",g,n)
  folder:="Male";if g=="F"{folder="Female"}
- for _,dir:=range []string{filepath.Join(templateLibraryDir,folder),templateLibraryDir}{
-  for _,ext:=range []string{".png",".jpg",".jpeg"}{
-   p:=filepath.Join(dir,id+ext)
-   if st,err:=os.Stat(p);err==nil&&!st.IsDir(){return p,nil}
-  }
- }
- return "",fmt.Errorf("selected face template %s missing from assets/templates/%s; install it or choose another. No texture was generated",id,folder)
+ p:=filepath.Join(templateLibraryDir,folder,id+".png")
+ if st,err:=os.Stat(p);err==nil&&!st.IsDir(){return p,nil}
+ return "",fmt.Errorf("replacement face template %s missing from assets/templates/%s; extract the Real Face Templates pack. No gray template substituted",id,folder)
 }
 // A custom face-scan UV template is used directly, never silently replaced
 // by an unrelated generic F/M face when it cannot be decoded or aligned.
@@ -935,11 +928,8 @@ var pendingPreview previewResult
 func findTemplatePreview()string{
  id:=fmt.Sprintf("%s%d",gender,template)
  folder:="Male";if gender=="F"{folder="Female"}
- for _,ext:=range []string{".png",".jpg",".jpeg"}{
-  for _,candidate:=range []string{filepath.Join(templateLibraryDir,folder,id+ext),filepath.Join(templateLibraryDir,id+ext)}{
-   if _,err:=os.Stat(candidate);err==nil{return candidate}
-  }
- }
+ candidate:=filepath.Join(templateLibraryDir,folder,id+".png")
+ if _,err:=os.Stat(candidate);err==nil{return candidate}
  return ""
 }
 // One shared slot limits CPU and memory pressure from concurrent image jobs.
@@ -1119,7 +1109,7 @@ case WM_COMMAND:
   sel,_,_:=send.Call(ctrls[401],CB_GETCURSEL,0,0)
   if sel<6{themeIndex=int(sel);loadTheme()}else if themeCustomPath!=""{themeIndex=6;loadTheme()}else{themePicker=true;beginPicker(false)}
  }
- case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,"Face template: installed F/M selection");set(203,"Using installed face scan template.");case id==216:runAITexture();case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Template library mode: "+genderMode+". Auto currently uses the selected library; photo classifier not installed.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=20{return 0};template=int(sel)+1;set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();case id==11:gridPickerMode="M";beginPicker(false);case id==12:gridPickerMode="F";beginPicker(false);case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
+ case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,"Face template: installed F/M selection");set(203,"Using installed face scan template.");case id==216:runAITexture();case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Template library mode: "+genderMode+". Auto currently uses the selected library; photo classifier not installed.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=5{return 0};template=int(sel)+1;set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();case id==11:gridPickerMode="M";beginPicker(false);case id==12:gridPickerMode="F";beginPicker(false);case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
 
 const currentVersion="v0.9.32"
 const releaseEndpoint="https://api.github.com/repos/Becksploder2/CAWForge/releases/latest"
@@ -1291,7 +1281,7 @@ func main(){
  // The chosen theme is retained and shown in a small non-overlapping preview.
  themeBackdrop=0
  ctl("STATIC","CAWFORGE STUDIO  |  DESKTOP EDITION v0.9.32",20,15,565,28,0,0);
- ctl("BUTTON","Morph Settings",610,12,145,32,200,0);ctl("BUTTON","Face Texture",765,12,140,32,202,0);ctl("BUTTON","Graphic Generator",915,12,180,32,300,0);ctl("STATIC","Character name",20,55,140,22,0,0);ctl("EDIT","New Superstar",160,50,250,28,20,WS_BORDER);ctl("BUTTON","MALE TEMPLATES (M1-M20)",415,50,195,28,1,0);ctl("BUTTON","FEMALE TEMPLATES (F1-F20)",615,50,210,28,2,0);ctl("COMBOBOX","",835,50,130,360,3,CBS_DROPDOWNLIST|WS_VSCROLL);for i:=1;i<=20;i++{send.Call(ctrls[3],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(fmt.Sprintf("Template %d",i)))))};send.Call(ctrls[3],CB_SETCURSEL,9,0);ctl("STATIC","F10",975,50,90,28,23,0)
+ ctl("BUTTON","Morph Settings",610,12,145,32,200,0);ctl("BUTTON","Face Texture",765,12,140,32,202,0);ctl("BUTTON","Graphic Generator",915,12,180,32,300,0);ctl("STATIC","Character name",20,55,140,22,0,0);ctl("EDIT","New Superstar",160,50,250,28,20,WS_BORDER);ctl("BUTTON","MALE FACE BASES (M1-M5)",415,50,195,28,1,0);ctl("BUTTON","FEMALE FACE BASES (F1-F5)",615,50,210,28,2,0);ctl("COMBOBOX","",835,50,130,360,3,CBS_DROPDOWNLIST|WS_VSCROLL);for i:=1;i<=5;i++{send.Call(ctrls[3],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(fmt.Sprintf("Skin Base %d",i)))))};send.Call(ctrls[3],CB_SETCURSEL,0,0);ctl("STATIC","F1",975,50,90,28,23,0)
  ctl("BUTTON","Choose reference photo (or drop image)",20,100,260,32,4,0);ctl("STATIC","Template library:",575,105,130,24,0,0);ctl("COMBOBOX","",705,100,195,240,13,CBS_DROPDOWNLIST|WS_VSCROLL);for _,option:=range []string{"Auto (selected library)","Female only","Male only"}{send.Call(ctrls[13],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(option))))};send.Call(ctrls[13],CB_SETCURSEL,0,0);ctl("STATIC","Drop photo onto window or choose file",295,105,270,24,25,0);ctl("BUTTON","Export morph sheet",20,145,210,32,5,0);ctl("BUTTON","Reset sliders",245,145,150,32,6,0);ctl("BUTTON","Import Template Image",415,145,255,32,7,0);ctl("BUTTON","View template showcase",690,145,210,32,8,0);ctl("BUTTON","Refresh Template Library",20,187,170,30,9,0);ctl("BUTTON","Retry Photo Match",205,187,140,30,10,0);ctl("BUTTON","Import MALE Grid",20,688,170,29,11,0);ctl("BUTTON","Import FEMALE Grid",205,688,180,29,12,0);ctl("STATIC","Auto-selects best available match on photo import (requires real template images).",360,191,680,24,0,0);ctl("STATIC","Loading installed template references automatically...",20,218,1040,22,41,0)
  for i,g:=range groups{ctl("BUTTON",g.name,20+(i%6)*172,255+(i/6)*38,165,31,50+i,0)};ctl("STATIC","Category: Head",20,348,400,26,40,0)
  for i:=0;i<8;i++{y:=384+i*37;ctl("STATIC","",20,y,215,25,100+i,0);v:=ctl("msctls_trackbar32","",250,y-4,315,34,110+i,WS_TABSTOP);send.Call(v,TBM_SETRANGE,1,uintptr(100<<16));ctl("STATIC","",575,y,60,24,120+i,0)}
