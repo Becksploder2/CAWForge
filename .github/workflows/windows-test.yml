@@ -6,8 +6,10 @@ on:
     paths:
       - 'main.go'
       - 'template_export_test.go'
-      - 'install_uploaded_face_templates.py'
+      - 'install_uploaded_face_templates.py','face_parsing_backend.py'
       - 'test_uploaded_face_templates.py'
+      - 'face_parsing_backend.py'
+      - 'test_face_parsing_backend.py'
       - 'smartadapt_face_edit_preset.json'
       - 'face_template_scan.py'
       - 'setup_face_scanner.ps1'
@@ -87,6 +89,12 @@ jobs:
           $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
           & $python -m unittest -v test_uploaded_face_templates
           if ($LASTEXITCODE -ne 0) { throw 'Uploaded template installer tests failed' }
+      - name: Verify genuine face parser integration contract
+        shell: pwsh
+        run: |
+          $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
+          & $python -m unittest -v test_face_parsing_backend
+          if ($LASTEXITCODE -ne 0) { throw 'Face parser mask tests failed' }
       - name: Verify face-template and live-preview regressions
         shell: pwsh
         run: |
