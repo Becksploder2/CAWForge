@@ -1391,8 +1391,14 @@ func main(){
  for _,v:=range []string{"Skin-tone background","Transparent background","Seamless skin fill"}{send.Call(ctrls[213],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(v))))}
  send.Call(ctrls[213],CB_SETCURSEL,0,0)
  ctl("EDIT","",30,430,370,48,214,WS_BORDER|ES_MULTILINE);
- ctl("STATIC","Local AI ready. Requires running ComfyUI and a compatible workflow.",30,585,980,42,215,0);
- ctl("BUTTON","Generate with Local AI",30,535,340,38,216,0);
+ ctl("STATIC","Optional external ComfyUI generation is not bundled with CAWForge's offline face scanner.",30,585,980,42,215,0);
+ ctl("BUTTON","Optional ComfyUI AI (external)",30,535,340,38,216,0);
+ if exe,err:=os.Executable();err==nil {
+  if _,e:=os.Stat(filepath.Join(filepath.Dir(exe),"offline_bundle_manifest.json"));e==nil{
+   u.NewProc("EnableWindow").Call(ctrls[216],0)
+   set(215,"Offline edition: face scanning, template auto-pick, skin matching, and ONNX hair removal are bundled. Optional ComfyUI AI editor is not included.")
+  }
+ }
  ctl("STATIC","BASIC PATTERN / GRAPHIC MAKER (PROCEDURAL, NOT AI)",30,110,900,34,301,0);
  ctl("STATIC","Graphic type:",30,170,170,26,302,0);
  ctl("STATIC","Describe colors, stripes, plaid, checkerboard, or stars:",30,240,790,26,303,0);
