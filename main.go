@@ -329,6 +329,12 @@ func watchTextureProgress(folder string, stop <-chan struct{}, done chan<- struc
   }
  }
 }
+// Suppress transient console windows for headless background helpers.
+// Errors are still captured by CombinedOutput and displayed in Studio.
+func quietBackgroundProcess(cmd *exec.Cmd)*exec.Cmd{
+ cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000} // CREATE_NO_WINDOW
+ return cmd
+}
 func generateTexture(photoPath,outPath,templatePath,progressDir string)error{
  exe,err:=os.Executable();if err!=nil{return err}
  script:=filepath.Join(filepath.Dir(exe),"face_template_scan.py")
@@ -339,9 +345,9 @@ func generateTexture(photoPath,outPath,templatePath,progressDir string)error{
  localPython:=filepath.Join(filepath.Dir(exe),".face-scan-venv","Scripts","python.exe")
  var cmd *exec.Cmd
  if _,e:=os.Stat(localPython);e==nil{
-  cmd=exec.CommandContext(ctx,localPython,args...)
+  cmd=quietBackgroundProcess(exec.CommandContext(ctx,localPython,args...))
  }else{
-  cmd=exec.CommandContext(ctx,"py",append([]string{"-3"},args...)...)
+  cmd=quietBackgroundProcess(exec.CommandContext(ctx,"py",append([]string{"-3"},args...)...))
  }
  stop:=make(chan struct{})
  done:=make(chan struct{})
@@ -349,7 +355,7 @@ func generateTexture(photoPath,outPath,templatePath,progressDir string)error{
  logs,err:=cmd.CombinedOutput()
  if err!=nil && errors.Is(err,exec.ErrNotFound) && cmd.Path!=localPython{
   // Support Python installations without the Windows py launcher.
-  cmd=exec.CommandContext(ctx,"python",args...)
+  cmd=quietBackgroundProcess(exec.CommandContext(ctx,"python",args...))
   logs,err=cmd.CombinedOutput()
  }
  close(stop)
@@ -453,7 +459,7 @@ func runAITexture(){
     out:=filepath.Join(outdir,fmt.Sprintf("WWE_Face_%s_%d.png",tmpl,time.Now().UnixNano()))
     ctx,cancel:=context.WithTimeout(context.Background(),3*time.Minute)
     defer cancel()
-    cmd:=exec.CommandContext(ctx,engine,photo,tmpl,workflow,out)
+    cmd:=quietBackgroundProcess(exec.CommandContext(ctx,engine,photo,tmpl,workflow,out))
     output,err:=cmd.CombinedOutput()
     if ctx.Err()==context.DeadlineExceeded{
      result="Local AI timed out after 3 minutes. The worker was stopped; the main window remains usable."
@@ -761,7 +767,7 @@ func beginPicker(save bool){
    mode:="--pick-photo";if save{mode="--pick-save"}
    pickerCtx,cancel:=context.WithTimeout(context.Background(),90*time.Second)
    defer cancel()
-   cmd:=exec.CommandContext(pickerCtx,exe,mode)
+   cmd:=quietBackgroundProcess(exec.CommandContext(pickerCtx,exe,mode))
    cmd.Env=append(os.Environ(),"WWE_PICKER_CHILD=1")
    var stdout,stderr bytes.Buffer
    cmd.Stdout=&stdout;cmd.Stderr=&stderr
