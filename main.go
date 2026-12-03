@@ -121,7 +121,6 @@ var active="Head"
 var imagePath=""
 var customFaceScanTemplate=""
 var autoFaceTemplate=true
-var removeHairNeck=false
 var templateLibraryDir string
 const WM_CAL_DONE=0x8002
 const WM_MATCH_DONE=0x8003
@@ -461,18 +460,25 @@ func startTexture(){
  if textureBusy{return}
  selectedGender,selectedNumber:=gender,template
  useAuto:=autoFaceTemplate && customFaceScanTemplate==""
- removeHair:=removeHairNeck
+ // Hair/neck segmentation is automatic when the model is installed.
+ // Do not present a manual ONNX switch or block basic face texturing with
+ // an installation popup on old, incomplete, or developer test builds.
+ exe,_:=os.Executable()
+ faceParserModel:=filepath.Join(filepath.Dir(exe),"assets","models","face_parsing.onnx")
+ removeHair:=false
+ if info,err:=os.Stat(faceParserModel);err==nil&&!info.IsDir()&&info.Size()>1024{
+  removeHair=true
+ }
  templatePath,templateErr:=resolveFaceTextureTemplate(selectedGender,selectedNumber)
  if templateErr!=nil{alert(templateErr.Error());return}
- if removeHair {
-  exe,_:=os.Executable()
-  model:=filepath.Join(filepath.Dir(exe),"assets","models","face_parsing.onnx")
-  if _,err:=os.Stat(model);err!=nil{alert("Automatic hair/neck removal requires a compatible 19-class ONNX face-parsing model at assets/models/face_parsing.onnx and onnxruntime. The scanner will not pretend to remove hair. Install the backend or turn off the option.");return}
- }
  matchMu.Lock();autoFaceLastSelected="";autoFaceLowConfidence=false;matchMu.Unlock()
  textureBusy=true
  send.Call(ctrls[219],PBM_SETPOS,0,0)
- set(203,"Detecting face and mapping onto "+filepath.Base(templatePath)+"...")
+ if removeHair {
+  set(203,"Detecting face, removing hair/neck, and matching skin to "+filepath.Base(templatePath)+"...")
+ }else{
+  set(203,"Matching face and skin to "+filepath.Base(templatePath)+" (hair removal not installed; see preview)...")
+ }
  photo:=imagePath
  go func(){
   home,_:=os.UserHomeDir()
@@ -493,7 +499,7 @@ func startTexture(){
    progressDir:=filepath.Join(os.TempDir(),"CAWForge-FaceProgress",fmt.Sprintf("%d",time.Now().UnixNano()))
    if e:=os.MkdirAll(progressDir,0700);e!=nil{err=e;continue}
    parser:=""
-   if removeHair{exe,_:=os.Executable();parser=filepath.Join(filepath.Dir(exe),"assets","models","face_parsing.onnx")}
+   if removeHair{parser=faceParserModel}
    if e:=generateTexture(photo,candidate,templatePath,progressDir,useAuto,selectedGender,parser);e!=nil{
     err=e;traceTexture("Texture output failed: "+candidate+": "+e.Error())
     // Input decoding/geometry errors cannot be fixed by changing folders.
@@ -1124,7 +1130,7 @@ case WM_COMMAND:
   sel,_,_:=send.Call(ctrls[401],CB_GETCURSEL,0,0)
   if sel<6{themeIndex=int(sel);loadTheme()}else if themeCustomPath!=""{themeIndex=6;loadTheme()}else{themePicker=true;beginPicker(false)}
  }
- case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==223:autoFaceTemplate=!autoFaceTemplate;if autoFaceTemplate{set(223,"Auto-pick skin base: ON")}else{set(223,"Auto-pick skin base: OFF (manual selection)");set(203,"Manual F/M skin base selected.")};case id==224:removeHairNeck=!removeHairNeck;if removeHairNeck{set(224,"Remove hair/neck (ONNX): ON")}else{set(224,"Remove hair/neck (ONNX): OFF")};case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,"Face template: installed F/M selection");set(203,"Using installed face scan template.");case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};refreshFaceBaseSelector();set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Template library mode: "+genderMode+". Auto currently uses the selected library; photo classifier not installed.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";refreshFaceBaseSelector();send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";refreshFaceBaseSelector();send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=5{return 0};template=int(sel)+1;autoFaceTemplate=false;set(223,"Auto-pick skin base: OFF (manual selection)");set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();/* Legacy 20-slot grid importer retired; replacement template pack is authoritative. */case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
+ case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==223:autoFaceTemplate=!autoFaceTemplate;if autoFaceTemplate{set(223,"Auto-pick skin base: ON")}else{set(223,"Auto-pick skin base: OFF (manual selection)");set(203,"Manual F/M skin base selected.")};case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,"Face template: installed F/M selection");set(203,"Using installed face scan template.");case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};refreshFaceBaseSelector();set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Template library mode: "+genderMode+". Auto currently uses the selected library; photo classifier not installed.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";refreshFaceBaseSelector();send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";refreshFaceBaseSelector();send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female library selected. Matching requires installed reference images.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=5{return 0};template=int(sel)+1;autoFaceTemplate=false;set(223,"Auto-pick skin base: OFF (manual selection)");set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();/* Legacy 20-slot grid importer retired; replacement template pack is authoritative. */case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
 
 const currentVersion="v0.9.32"
 const releaseEndpoint="https://api.github.com/repos/Becksploder2/CAWForge/releases/latest"
@@ -1290,7 +1296,6 @@ func main(){
   return
  }
  exe,_:=os.Executable();templateLibraryDir=filepath.Join(filepath.Dir(exe),"assets","templates");
- if _,err:=os.Stat(filepath.Join(filepath.Dir(exe),"assets","models","face_parsing.onnx"));err==nil{removeHairNeck=true}
  os.MkdirAll(templateLibraryDir,0755);syscall.NewLazyDLL("comctl32.dll").NewProc("InitCommonControls").Call();for _,g:=range groups{for _,s:=range g.items{values[g.name+" / "+s]=50}};inst,_,_:=instance.Call(0);class:=ptr("WWEMorphStudioNative");wc:=WNDCLASSEX{Size:uint32(unsafe.Sizeof(WNDCLASSEX{})),WndProc:syscall.NewCallback(wndproc),Instance:inst,ClassName:class,Background:6};reg.Call(uintptr(unsafe.Pointer(&wc)));hwnd,_,_=create.Call(0,uintptr(unsafe.Pointer(class)),uintptr(unsafe.Pointer(ptr("CAWForge Studio — Desktop Edition v0.9.32"))),WS_OVERLAPPEDWINDOW,100,70,1130,900,0,0,inst,0)
  // Startup safe mode: skip theme restoration until the user requests it.
  // Avoid a full-window STATIC bitmap: it can paint over every interactive
@@ -1319,8 +1324,7 @@ func main(){
  ctl("STATIC","Face template: installed F/M selection",770,198,245,48,221,0);
  ctl("BUTTON","Use Installed Template Instead",770,255,245,35,222,0);
  ctl("BUTTON","Auto-pick skin base: ON",770,308,245,38,223,0);
- hairButton:="Remove hair/neck (ONNX): OFF";if removeHairNeck{hairButton="Remove hair/neck (ONNX): ON"}
- ctl("BUTTON",hairButton,770,355,245,38,224,0);
+ ctl("STATIC","Hair/neck masking: automatic when the bundled model is present; otherwise this build continues without it.",770,355,245,75,224,0);
  ctl("STATIC","",425,150,320,320,205,SS_BITMAP|WS_BORDER);
  ctl("STATIC","BUILT-IN FACE TEXTURE PROCESSING",30,90,395,28,208,0);
  ctl("STATIC","Uses your reference photo, F/M skin-base auto-selection, cheek skin-tone matching, and genuine ONNX face segmentation when installed. No separate image-generation server or prompt workflow.",30,475,985,64,206,0);
