@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 import numpy as np
 from PIL import Image
-from face_template_scan import composite, parse_anchors, generate, emit_progress
+from face_template_scan import composite, parse_anchors, generate, emit_progress, match_template_skin
 
 
 class FaceTemplateScanTests(unittest.TestCase):
@@ -18,6 +18,28 @@ class FaceTemplateScanTests(unittest.TestCase):
                            (360, 250, 240, 260))
         self.assertTrue(np.all(actual[0, 0] == 70))
         self.assertTrue(actual[375, 480, 0] > 160)
+
+    def test_under_skin_matches_reference_cheeks_not_flat_paint(self):
+        source = np.full((400,400,3), (186, 118, 91), np.uint8)
+        template = np.full((400,400,3), (115, 90, 78), np.uint8)
+        # Dark makeup is chromatically distinct from template cheek and
+        # must not be completely re-painted as plain skin.
+        template[100:122, 80:320] = (12, 10, 28)
+        template[300:320, 140:260] = (70, 20, 45)
+        template[0:30, :] = (115, 92, 79)
+        match = match_template_skin(source, template, (30,30,330,330), (30,30,330,330))
+        reference_color = source[220,200].astype(np.float32)
+        before_distance = np.linalg.norm(template[220,200].astype(np.float32)-reference_color)
+        after_distance = np.linalg.norm(match[220,200].astype(np.float32)-reference_color)
+        self.assertLess(after_distance, before_distance)
+        self.assertLess(np.linalg.norm(match[110,150].astype(float)-template[110,150].astype(float)), 14)
+        # Two nearby skin tones should retain their texture difference.
+        self.assertGreater(np.linalg.norm(match[5,20].astype(float)-match[40,20].astype(float)), 0)
+
+    def test_under_skin_rejects_face_rect_too_small(self):
+        img = np.zeros((100,100,3), np.uint8)
+        with self.assertRaisesRegex(ValueError, "too small"):
+            match_template_skin(img,img,(1,1,20,20),(1,1,20,20))
 
     def test_template_sidecar_rect_is_used(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -56,7 +78,7 @@ class FaceTemplateScanTests(unittest.TestCase):
             self.assertEqual(result["size"], [820,820])
             with Image.open(out) as image:
                 self.assertEqual(image.size, (820,820))
-                self.assertEqual(image.getpixel((0,0)), (95,95,95))
+                self.assertNotEqual(image.getpixel((0,0)), (95,95,95))  # background skin is recolored
                 self.assertGreater(image.getpixel((405,380))[0], 125)
 
     def test_live_preview_tracks_real_completed_stages(self):
