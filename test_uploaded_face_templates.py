@@ -63,7 +63,10 @@ class UploadedFaceTemplateTests(unittest.TestCase):
             base = Path(folder)
             archive = base / "incomplete.zip"
             with zipfile.ZipFile(archive, "w") as z:
-                z.writestr(PREFIX + "Female/Female Template 1.png", b"bad")
+                image = Image.new("RGB", (820, 820), (90, 100, 110))
+                buf = io.BytesIO()
+                image.save(buf, format="PNG")
+                z.writestr(PREFIX + "Female/Female Template 1.png", buf.getvalue())
             app = base / "CAWForge"
             with self.assertRaises(KeyError):
                 install(archive, app)
