@@ -1,0 +1,144 @@
+name: CAWForge Self-Contained Windows Installer (experimental)
+on:
+  workflow_dispatch:
+    inputs:
+      template_pack_url:
+        description: 'Optional HTTPS URL to the original CAWForge-Real-Face-Templates.zip, if not committed under release-assets/'
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.23.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Validate and install pinned scanner dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed' }
+          python -m pip install --no-cache-dir 'Pillow>=10,<14' 'numpy>=1.24,<2.3' 'opencv-python-headless==4.11.0.86' 'onnxruntime>=1.17,<2' 'pyinstaller>=6.14,<7'
+          if ($LASTEXITCODE -ne 0) { throw 'Scanner build dependencies could not be installed' }
+          python -c "import cv2,onnxruntime; assert hasattr(cv2,'CascadeClassifier'); print('OpenCV/ONNX Runtime OK')"
+          if ($LASTEXITCODE -ne 0) { throw 'Scanner runtime smoke test failed' }
+      - name: Build Windows GUI and run Go tests
+        shell: pwsh
+        run: |
+          $env:GOOS='windows'
+          $env:GOARCH='amd64'
+          $env:CGO_ENABLED='0'
+          go test -v main.go template_export_test.go
+          if ($LASTEXITCODE -ne 0) { throw 'Go regression tests failed' }
+          go build -ldflags='-H windowsgui' -o CAWForge_Studio_Windows.exe main.go
+          if ($LASTEXITCODE -ne 0) { throw 'Windows GUI compilation failed' }
+      - name: Run scanner and installer regression tests
+        shell: pwsh
+        run: |
+          python -m unittest -v test_face_template_scan test_face_parsing_backend test_uploaded_face_templates test_neutral_face_reference test_qwen_backend
+          if ($LASTEXITCODE -ne 0) { throw 'Python regression tests failed' }
+      - name: Freeze scanner with Python/OpenCV/ONNX included
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onedir --name face-scanner --console --hidden-import face_parsing_backend --collect-all cv2 --collect-all onnxruntime --collect-submodules onnxruntime face_template_scan.py
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller scanner packaging failed' }
+          & '.\dist\face-scanner\face-scanner.exe' --help
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen face scanner does not start on clean Windows' }
+      - name: Fetch and verify published face-parsing model
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist/CAWForge/assets/models | Out-Null
+          $model = Join-Path (Get-Location) 'dist/CAWForge/assets/models/face_parsing.onnx'
+          Invoke-WebRequest 'https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18.onnx' -OutFile $model
+          $hash = (Get-FileHash -Algorithm SHA256 $model).Hash.ToLowerInvariant()
+          if ($hash -ne '0d9bd318e46987c3bdbfacae9e2c0f461cae1c6ac6ea6d43bbe541a91727e33f') { throw 'Upstream ONNX model checksum mismatch' }
+          $env:CAWFORGE_TEST_FACE_MODEL = $model
+          python -c "import os,onnxruntime as ort; s=ort.InferenceSession(os.environ['CAWFORGE_TEST_FACE_MODEL'],providers=['CPUExecutionProvider']); assert len(s.get_inputs())==1 and s.get_inputs()[0].shape[1]==3; assert any(len(o.shape)==4 and o.shape[1]==19 for o in s.get_outputs()); print('Model loaded with 19 classes')"
+          if ($LASTEXITCODE -ne 0) { throw 'ONNX model could not be loaded' }
+      - name: Stage verified user-supplied ten skin bases
+        shell: pwsh
+        env:
+          PACK_URL: ${{ inputs.template_pack_url }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = '09bfd02e8e67aa84ea9aaa50b5e4813d324fafeae8969146dbe0e6867e38fae9'
+          $pack = Join-Path (Get-Location) 'release-assets/CAWForge-Real-Face-Templates.zip'
+          if (!(Test-Path $pack)) {
+            if (!$env:PACK_URL) { throw 'Missing original ten user-provided WWE templates. Add release-assets/CAWForge-Real-Face-Templates.zip to repository OR dispatch with a HTTPS template_pack_url. Installer must not ship with generic gray templates.' }
+            if (!$env:PACK_URL.StartsWith('https://')) { throw 'Template URL must use HTTPS' }
+            New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+            Invoke-WebRequest -Uri $env:PACK_URL -OutFile $pack
+          }
+          $actual = (Get-FileHash -Algorithm SHA256 $pack).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Template pack SHA256 mismatch: expected $expected, got $actual" }
+          Expand-Archive -LiteralPath $pack -DestinationPath dist/CAWForge -Force
+          python -c "from PIL import Image; from pathlib import Path; p=Path('dist/CAWForge/assets/templates'); names=[p/g/(g[0]+str(n)+'.png') for g in ('Female','Male') for n in range(1,6)]; assert all(x.is_file() for x in names); assert all(Image.open(x).size==(820,820) for x in names); print('10 original 820x820 user templates verified')"
+          if ($LASTEXITCODE -ne 0) { throw 'Ten genuine user templates not present or wrong size' }
+      - name: Complete self-contained application directory
+        shell: pwsh
+        run: |
+          Copy-Item CAWForge_Studio_Windows.exe dist/CAWForge/ -Force
+          Copy-Item dist/face-scanner dist/CAWForge/face-scanner -Recurse -Force
+          # Only optional text/help files go beside the standalone application;
+          # system Python, pip, OpenCV and manual ONNX setup are NOT required.
+          foreach ($file in @('viewer.html','ai_behavior_studio.html','WWE_2K26_Master_Prompt.txt','FACE_PARSING_SETUP.md')) {
+            if (Test-Path $file) { Copy-Item $file dist/CAWForge/ -Force }
+          }
+          Copy-Item THIRD_PARTY_NOTICES.txt dist/CAWForge/ -Force
+      - name: Run real frozen face scan with bundled model and template
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = Join-Path (Get-Location) 'dist/CAWForge'
+          $scanner = Join-Path $app 'face-scanner/face-scanner.exe'
+          $template = Join-Path $app 'assets/templates/Female/F2.png'
+          $source = Join-Path $app 'assets/templates/Female/F1.png'
+          $model = Join-Path $app 'assets/models/face_parsing.onnx'
+          $output = Join-Path $env:TEMP 'cawforge-release-smoke.png'
+          if (Test-Path $output) { Remove-Item $output -Force }
+          & $scanner --photo $source --template $template --output $output --face-parser-model $model
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $output)) { throw 'Bundled scanner failed end-to-end photo/ONNX test; no release installer created' }
+          python -c "from PIL import Image; import sys; i=Image.open(sys.argv[1]); assert i.size==(820,820); print('Bundled real model export OK') " $output
+          if ($LASTEXITCODE -ne 0) { throw 'Output texture size incorrect' }
+      - name: Compile Inno Setup offline Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install innosetup --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { $iscc = "$env:ProgramFiles\Inno Setup 6\ISCC.exe" }
+          if (!(Test-Path $iscc)) { throw 'ISCC.exe not found' }
+          & $iscc '/Qp' 'CAWForge-Installer.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed' }
+      - name: Verify silent install requires no Python or external download
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Get-ChildItem installer-output/CAWForge-Studio-Experimental-Setup.exe | Select-Object -First 1
+          if (!$installer) { throw 'No offline installer produced' }
+          $install = Join-Path $env:TEMP 'CAWForge-release-install-test'
+          & $installer.FullName /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$install"
+          if ($LASTEXITCODE -ne 0) { throw 'Silent installation failed' }
+          foreach ($required in @('CAWForge_Studio_Windows.exe','face-scanner/face-scanner.exe','assets/models/face_parsing.onnx','assets/templates/Female/F1.png','assets/templates/Male/M5.png')) {
+            if (!(Test-Path (Join-Path $install $required))) { throw "Installer omitted $required" }
+          }
+          & (Join-Path $install 'face-scanner/face-scanner.exe') --help
+          if ($LASTEXITCODE -ne 0) { throw 'Installed frozen scanner failed' }
+          Write-Host 'Offline installation and bundled scanner smoke test passed'
+      - name: Upload offline installer (experimental, not public release)
+        uses: actions/upload-artifact@v5
+        with:
+          name: CAWForge-Full-Offline-Installer-Experimental
+          path: installer-output/CAWForge-Studio-Experimental-Setup.exe
+          retention-days: 14
+          if-no-files-found: error
