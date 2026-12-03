@@ -1310,10 +1310,10 @@ func main(){
  ctl("STATIC","Import a photo to compare it with the matched template.",665,550,410,34,504,0);
  ctl("EDIT","",665,625,410,51,30,WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|WS_VSCROLL|ES_READONLY);drawGroup();
  ctl("BUTTON","Import Face Photo",30,305,340,40,217,0);
- ctl("BUTTON","Generate 820 x 820 Face Texture",30,365,340,40,201,0);
+ ctl("BUTTON","Generate with Built-In Face AI (820x820)",30,365,340,40,201,0);
  ctl("BUTTON","Export Selected Template (No Photo)",30,695,340,38,218,0);
  ctl("msctls_progress32","",30,740,340,20,219,0);
- ctl("STATIC","Template-based face detection. Needs Python 3, numpy, Pillow and OpenCV; missing/difficult faces report an error.",30,645,980,45,203,0);
+ ctl("STATIC","Ready: built-in face detector, skin-base matching, and live preview. Hair/neck removal uses the installed ONNX face model. Import a reference photo to begin.",30,645,980,45,203,0);
  ctl("STATIC","LIVE FACE TEXTURE PREVIEW (320 x 320)",425,110,500,28,204,0);
  ctl("BUTTON","Upload Face Scan Template",770,150,245,38,220,0);
  ctl("STATIC","Face template: installed F/M selection",770,198,245,48,221,0);
@@ -1324,7 +1324,7 @@ func main(){
  ctl("STATIC","",425,150,320,320,205,SS_BITMAP|WS_BORDER);
  ctl("STATIC","BUILT-IN FACE TEXTURE PROCESSING",30,90,395,28,208,0);
  ctl("STATIC","Uses your reference photo, F/M skin-base auto-selection, cheek skin-tone matching, and genuine ONNX face segmentation when installed. No separate image-generation server or prompt workflow.",30,475,985,64,206,0);
- ctl("STATIC","Import a face photo, choose F/M, then click Generate 820 x 820 Face Texture above. Monitor actual stages in the live preview.",30,550,990,58,215,0);
+ ctl("STATIC","Import a face photo, choose F/M, then click Generate with Built-In Face AI above. Monitor actual stages in the live preview.",30,550,990,58,215,0);
  ctl("STATIC","BASIC PATTERN / GRAPHIC MAKER (PROCEDURAL, NOT AI)",30,110,900,34,301,0);
  ctl("STATIC","Graphic type:",30,170,170,26,302,0);
  ctl("STATIC","Describe colors, stripes, plaid, checkerboard, or stars:",30,240,790,26,303,0);
