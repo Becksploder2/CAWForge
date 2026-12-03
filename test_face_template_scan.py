@@ -60,6 +60,29 @@ class FaceTemplateScanTests(unittest.TestCase):
         # Two nearby skin tones should retain their texture difference.
         self.assertGreater(np.linalg.norm(match[5,20].astype(float)-match[40,20].astype(float)), 0)
 
+    def test_underskin_large_tone_difference_matches_reference_across_uv(self):
+        # Regression for a pale reference on a much darker skin base:
+        # the old fixed LAB +/-35 limit left an obvious rectangular/oval
+        # boundary. Check center and four exposed UV corners.
+        reference = np.full((480, 480, 3), (212, 162, 138), np.uint8)
+        base = np.full((820, 820, 3), (96, 63, 49), np.uint8)
+        # Template skin has its own minor shading/texture.
+        base[60:130, :] = (103, 69, 55)
+        base[340:390, 120:700] = (104, 70, 55)
+        # This eye/makeup area must retain its dark appearance.
+        base[270:310, 270:550] = (18, 14, 22)
+        matched = match_template_skin(reference, base, (70, 50, 340, 340),
+                                      (120, 110, 580, 580))
+        ref = reference[200, 200].astype(float)
+        for y, x in ((410,410), (10,10), (10,809), (809,10), (809,809)):
+            previous = np.linalg.norm(base[y,x].astype(float)-ref)
+            corrected = np.linalg.norm(matched[y,x].astype(float)-ref)
+            self.assertLess(corrected, previous * .45)
+        # Preserve dark facial markings, not an indiscriminate repaint.
+        self.assertLess(np.linalg.norm(matched[290,410].astype(float) -
+                                       base[290,410].astype(float)), 10)
+        self.assertNotEqual(tuple(matched[90,100]), tuple(matched[200,100]))
+
     def test_under_skin_rejects_face_rect_too_small(self):
         img = np.zeros((100,100,3), np.uint8)
         with self.assertRaisesRegex(ValueError, "too small"):
