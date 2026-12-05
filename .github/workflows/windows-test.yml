@@ -19,6 +19,8 @@ on:
       - 'test_face_template_scan.py'
       - 'expression_neutralizer.py'
       - 'test_expression_neutralizer.py'
+      - 'face_fit_geometry.py'
+      - 'test_face_fit_geometry.py'
       - 'qwen_backend.py'
       - 'qwen_face_config.example.json'
       - 'test_qwen_backend.py'
@@ -104,7 +106,7 @@ jobs:
         shell: pwsh
         run: |
           $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
-          & $python -m unittest -v test_face_template_scan test_expression_neutralizer
+          & $python -m unittest -v test_face_template_scan test_face_fit_geometry test_expression_neutralizer
           if ($LASTEXITCODE -ne 0) { throw 'Face-template/live-preview tests failed' }
       - name: Bundle face scanner with ONNX Runtime for standalone Windows tests
         shell: pwsh
@@ -113,7 +115,7 @@ jobs:
           $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
           & $python -m pip install --no-cache-dir 'onnxruntime>=1.17,<2' 'pyinstaller>=6.14,<7'
           if ($LASTEXITCODE -ne 0) { throw 'Failed to install ONNX and PyInstaller build dependencies' }
-          & $python -m PyInstaller --noconfirm --clean --onedir --name face-scanner --console --hidden-import face_parsing_backend --hidden-import expression_neutralizer --collect-all cv2 --collect-all onnxruntime --collect-submodules onnxruntime face_template_scan.py
+          & $python -m PyInstaller --noconfirm --clean --onedir --name face-scanner --console --hidden-import face_parsing_backend --hidden-import expression_neutralizer --hidden-import face_fit_geometry --collect-all cv2 --collect-all onnxruntime --collect-submodules onnxruntime face_template_scan.py
           if ($LASTEXITCODE -ne 0) { throw 'Failed to build self-contained face scanner' }
           & '.\\dist\\face-scanner\\face-scanner.exe' --help
           if ($LASTEXITCODE -ne 0) { throw 'Frozen face scanner did not start' }
