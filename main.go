@@ -634,14 +634,28 @@ func proceduralGraphic(kind,description string) (string,error) {
   }
   img.SetRGBA(x,y,v)
  }}
- exe,_:=os.Executable()
- dir:=filepath.Join(filepath.Dir(exe),"WWE_Morph_Exports")
- if err:=os.MkdirAll(dir,0755);err!=nil{return "",err}
+ home,err:=os.UserHomeDir()
+ if err!=nil || home=="" {return "",fmt.Errorf("cannot resolve a writable user graphics folder: %w",err)}
+ // The EXE may be installed under Program Files and therefore read-only.
+ // Always export to user Documents/Pictures rather than beside the EXE.
+ dirs:=[]string{
+  filepath.Join(home,"Pictures","CAWForge","Graphics"),
+  filepath.Join(home,"Documents","CAWForge","Graphics"),
+  filepath.Join(home,"CAWForge","Graphics"),
+ }
  safe:=strings.ToLower(strings.ReplaceAll(kind," ","_"))
- out:=filepath.Join(dir,fmt.Sprintf("%s_%d.png",safe,time.Now().UnixNano()))
- f,err:=os.Create(out);if err!=nil{return "",err};defer f.Close()
- if err:=png.Encode(f,img);err!=nil{return "",err}
- return out,nil
+ var lastErr error
+ for _,dir:=range dirs{
+  if err:=os.MkdirAll(dir,0755);err!=nil{lastErr=err;continue}
+  out:=filepath.Join(dir,fmt.Sprintf("%s_%d.png",safe,time.Now().UnixNano()))
+  f,err:=os.OpenFile(out,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0644)
+  if err!=nil{lastErr=err;continue}
+  encodeErr:=png.Encode(f,img)
+  closeErr:=f.Close()
+  if encodeErr!=nil||closeErr!=nil{os.Remove(out);if encodeErr!=nil{lastErr=encodeErr}else{lastErr=closeErr};continue}
+  return out,nil
+ }
+ return "",fmt.Errorf("cannot save graphic into your Pictures, Documents or CAWForge folders: %w",lastErr)
 }
 func startGraphic(){
  if graphicBusy{return}
@@ -656,7 +670,7 @@ func startGraphic(){
  go func(){
   path,err:=proceduralGraphic(kind,prompt)
   matchMu.Lock()
-  if err!=nil{graphicStatus="Generation failed: "+err.Error()}else{graphicStatus="Saved: "+path}
+  if err!=nil{graphicStatus="Graphic not created: "+err.Error()}else{graphicStatus="Saved PNG: "+path}
   matchMu.Unlock()
   postMessage.Call(hwnd,WM_GRAPHIC_DONE,0,0)
  }()
@@ -1342,7 +1356,7 @@ func main(){
  for _,kind:=range []string{"Attire pattern","Wrestler logo","Entrance background","Wrestling sign"}{send.Call(ctrls[304],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(kind))))}
  send.Call(ctrls[304],CB_SETCURSEL,0,0)
  ctl("EDIT","Burnt orange and white plaid",30,275,650,35,305,WS_BORDER);
- ctl("STATIC","Basic flat patterned PNGs only. NOT AI attire textures. Top, tights and waistband UV generation needs a genuine image-generation backend.",30,390,980,70,306,0);
+ ctl("STATIC","Supports original solid, stripe, plaid, check and star PNGs. Saved in your Pictures/CAWForge/Graphics folder. Text-to-image AI is not available in this offline generator.",30,390,980,70,306,0);
  ctl("BUTTON","Generate Graphic PNG",30,330,280,42,307,0);
  ctl("STATIC","Theme:",635,734,55,24,0,0)
  ctl("COMBOBOX","",690,730,260,190,401,CBS_DROPDOWNLIST)
