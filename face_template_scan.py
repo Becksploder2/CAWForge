@@ -249,6 +249,7 @@ def composite(source, template, source_rect, target_rect):
     transform, _ = face_fit_transform(source_rect, target_rect,
                                       source_shape=source.shape)
     warped, valid = warp_photo_and_mask(source,template.shape,transform)
+    height, width = template.shape[:2]
     mask = np.zeros((height, width), dtype=np.float32)
     cx, cy = tx+tw/2, ty+th/2
     cv2.ellipse(mask, (round(cx), round(cy)),
