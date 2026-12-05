@@ -47,13 +47,16 @@ def face_fit_transform(source_rect, target_rect, mask=None, *, source_shape=None
                 w = float(visible_w)
                 h = float(visible_h)
 
-    # Fill the calibrated template face independently along each axis.
-    # The UV is intentionally unmodified; only the inserted photo is
-    # resampled. Landmark alignment supersedes this rough rectangle fit.
-    scale_x = tw / w
-    scale_y = th / h
-    transform = np.array([[scale_x, 0., tx - x*scale_x],
-                          [0., scale_y, ty - y*scale_y]], dtype=np.float32)
+    # Preserve facial proportions. Independent X/Y scaling distorted lips,
+    # cheeks, eyebrows and eyes on mismatched UV face rectangles.
+    # Fit the full visible face inside the calibrated UV facial region;
+    # leave uncovered areas to the already matched underlying skin.
+    scale = min(tw / w, th / h)
+    face_center_x, face_center_y = x + w/2., y + h/2.
+    target_center_x, target_center_y = tx + tw/2., ty + th/2.
+    transform = np.array([[scale, 0., target_center_x - face_center_x*scale],
+                          [0., scale, target_center_y - face_center_y*scale]],
+                         dtype=np.float32)
     return transform, (x, y, w, h)
 
 
