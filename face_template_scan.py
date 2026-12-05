@@ -314,17 +314,28 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
     if destination in (original, target, sidecar):
         raise ValueError("Output must not overwrite original photo, template, or calibration")
     source = load_rgb(original)
+    src_box = detect_face(source)
+    expression = {"applied": False, "status": "not-requested",
+                  "note": "Expression geometry was not changed"}
+    # Source expressions are relaxed *before* skin-base choice and alignment
+    # so the result uses a single processed reference throughout. This is a
+    # limited, class-mask-based mouth corner correction (NOT full generative
+    # neutralization). A missing model leaves the source unmodified.
+    if face_parser_model is not None:
+        from expression_neutralizer import neutralize_mild_expression
+        source, expression = neutralize_mild_expression(
+            source, src_box, face_parser_model)
+        emit_progress(progress_dir, "Conservative expression preparation: " +
+                      expression["status"], 10, source, src_box)
     auto_match = None
     if auto_template_dir is not None:
-        source_rect_for_selection = detect_face(source)
-        chosen, auto_match = select_best_skin_base(source, source_rect_for_selection,
+        chosen, auto_match = select_best_skin_base(source, src_box,
                                                    auto_template_dir, template_gender)
         target = chosen.resolve()
         sidecar = chosen.with_suffix(".anchors.json").resolve()
     template = load_rgb(target)
     if template.shape[0] < 256 or template.shape[1] < 256:
         raise ValueError("Selected template is too small")
-    src_box = detect_face(source)
     emit_progress(progress_dir, "Source face detected", 20, source, src_box)
     target_box, mode = locate_target(template, target)
     emit_progress(progress_dir, "Selected " + target.stem + " template inspected", 40, template, target_box)
@@ -375,6 +386,7 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
               "template_face_rect": scaled_target, "template_mode": mode,
               "selected_template": str(target), "auto_template": auto_match,
               "hair_neck_removed": bool(face_parser_model is not None and mode.startswith("ONNX")),
+              "expression_preparation": expression,
               "size": [SIZE, SIZE],
               "warning": (("Five-point calibration used. " if mode == "five-point calibrated alignment" else "Face-rectangle mapping is not eye/nose/mouth landmark calibration. ") + 
                           "Skin underlayer auto-matched from cheek samples (not generative inpainting). Inspect in WWE 2K26; 3D accessories require separate assets. "
