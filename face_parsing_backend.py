@@ -77,7 +77,11 @@ def make_face_detail_mask(source, face_rect, model_path, session_factory=None):
     pad = round(w * .08)
     x0, y0 = max(0, x-pad), max(0, y-pad)
     x1 = min(classes.shape[1], x+w+pad)
-    y1 = min(classes.shape[0], y+h+round(h*.12))
+    # Haar's box already covers the chin on a frontal face. The previous
+    # 12%-of-height extension below the chin admitted collars, colored
+    # accessories, neck and background when segmentation mislabeled them.
+    # Allow a narrow 2% margin for detector rounding, not an extra neck band.
+    y1 = min(classes.shape[0], y+h+max(2,round(h*.02)))
     region[y0:y1, x0:x1] = 1
     keep = (np.isin(classes, FACE_CLASSES) & (region > 0)).astype(np.float32)
     if keep.sum() < max(100, w*h*.15):
