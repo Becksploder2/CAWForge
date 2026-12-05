@@ -80,6 +80,15 @@ def neutralize_mild_expression(source, face_rect, model_path=None, *, labels=Non
     # Inverse warp: sample from opposite of intended physical displacement.
     displacement=influence_y*(influence_left*left_shift+
                               influence_right*right_shift)
+    # Fade the deformation completely to zero at all crop boundaries.
+    # Otherwise even a correct local lip correction can create a faint
+    # horizontal/vertical seam where the remapped patch meets the photo.
+    edge=max(5.0,min(18.0,.07*h))
+    taper_x=np.minimum(np.minimum(grid_x-cx0,cx1-1-grid_x)/edge,1.0)
+    taper_y=np.minimum(np.minimum(grid_y-cy0,cy1-1-grid_y)/edge,1.0)
+    taper=np.clip(taper_x,0,1)*np.clip(taper_y,0,1)
+    taper=taper*taper*(3-2*taper)
+    displacement*=taper
     # Clamp sampling to the source image, not the local patch, to prevent
     # visible straight-line patch seams.
     map_y=np.clip(grid_y-displacement,0,source.shape[0]-1)
