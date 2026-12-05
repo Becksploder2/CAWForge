@@ -657,6 +657,20 @@ func proceduralGraphic(kind,description string) (string,error) {
  }
  return "",fmt.Errorf("cannot save graphic into your Pictures, Documents or CAWForge folders: %w",lastErr)
 }
+func graphicExportFolder()(string,error){
+ home,err:=os.UserHomeDir()
+ if err!=nil||home==""{return "",fmt.Errorf("cannot resolve Windows user profile: %v",err)}
+ for _,dir:=range []string{filepath.Join(home,"Pictures","CAWForge","Graphics"),filepath.Join(home,"Documents","CAWForge","Graphics"),filepath.Join(home,"CAWForge","Graphics")} {
+  if err:=os.MkdirAll(dir,0755);err==nil{return dir,nil}
+ }
+ return "",fmt.Errorf("cannot access a writable graphic export folder in Pictures, Documents, or home")
+}
+func openGraphicFolder(){
+ dir,err:=graphicExportFolder()
+ if err!=nil{set(306,"Cannot open graphics folder: "+err.Error());return}
+ cmd:=exec.Command("explorer.exe",dir)
+ if err:=cmd.Start();err!=nil{set(306,"Cannot open graphics folder: "+err.Error())}
+}
 func startGraphic(){
  if graphicBusy{return}
  kindIndex,_,_:=send.Call(ctrls[304],CB_GETCURSEL,0,0)
@@ -716,7 +730,7 @@ func switchTab(n int){
  for i:=0;i<12;i++{if v:=ctrls[50+i];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==0)))}}
  for i:=0;i<8;i++{for _,id:=range []int{100+i,110+i,120+i}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==0)))}}}
  for _,id:=range []int{201,203,204,205,206,208,215,217,218,219,220,221,222,223,224,225,226}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==1)))}}
- for _,id:=range []int{301,302,303,304,305,306,307}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==2)))}}
+ for _,id:=range []int{301,302,303,304,305,306,307,308}{if v:=ctrls[id];v!=0{u.NewProc("ShowWindow").Call(v,uintptr(boolInt(n==2)))}}
 }
 
 var values=map[string]int{}
@@ -1146,7 +1160,7 @@ case WM_COMMAND:
   sel,_,_:=send.Call(ctrls[401],CB_GETCURSEL,0,0)
   if sel<6{themeIndex=int(sel);loadTheme()}else if themeCustomPath!=""{themeIndex=6;loadTheme()}else{themePicker=true;beginPicker(false)}
  }
- case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==223:autoFaceTemplate=!autoFaceTemplate;if autoFaceTemplate{set(223,"Auto-pick skin base: ON")}else{set(223,"Auto-pick skin base: OFF (manual selection)");set(203,"Manual F/M skin base selected.")};case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,fmt.Sprintf("Installed face skin base: %s%d",gender,faceTemplateNumber));set(203,"Using installed face texture skin base.");case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};refreshMorphTemplateSelector();set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Gray morph library: "+genderMode+". Face texture bases are independently selected.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";refreshMorphTemplateSelector();send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male gray morph references selected; face texture uses its separate skin-base library.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";refreshMorphTemplateSelector();send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female gray morph references selected; face texture uses its separate skin-base library.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=20{return 0};template=int(sel)+1;set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();case id==11:gridPickerMode="M";beginPicker(false);case id==12:gridPickerMode="F";beginPicker(false);case id==226:sel,_,_:=send.Call(ctrls[226],CB_GETCURSEL,0,0);if sel<5{faceTemplateNumber=int(sel)+1;autoFaceTemplate=false;set(223,"Auto-pick skin base: OFF (manual face base)");set(221,fmt.Sprintf("Manual face skin base: %s%d",gender,faceTemplateNumber))};case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
+ case id==605:installDownloadedUpdate();case id==604:launchAIStudio();case id==600:checkUpdates();case id==602:downloadUpdate();case id==603:openUpdateFolder();case id==200:switchTab(0);case id==300:switchTab(2);case id==307:startGraphic();case id==308:openGraphicFolder();case id==202:switchTab(1);case id==201:startTexture();case id==218:startTemplateOnly();case id==223:autoFaceTemplate=!autoFaceTemplate;if autoFaceTemplate{set(223,"Auto-pick skin base: ON")}else{set(223,"Auto-pick skin base: OFF (manual selection)");set(203,"Manual F/M skin base selected.")};case id==220:customFaceScanPickerMode=true;beginPicker(false);case id==222:customFaceScanTemplate="";set(221,fmt.Sprintf("Installed face skin base: %s%d",gender,faceTemplateNumber));set(203,"Using installed face texture skin base.");case id==217:beginPicker(false);case id==13:sel,_,_:=send.Call(ctrls[13],CB_GETCURSEL,0,0);if sel==1{genderMode="F";gender="F"}else if sel==2{genderMode="M";gender="M"}else{genderMode="Auto"};refreshMorphTemplateSelector();set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();if imagePath!=""{matchPhoto()};set(41,"Gray morph library: "+genderMode+". Face texture bases are independently selected.");case id==113:genderMode="Auto";set(41,"Auto: photo-based gender recognition is not installed. Using selected template library; choose Female or Male to lock matching.");case id==1:genderMode="M";gender="M";refreshMorphTemplateSelector();send.Call(ctrls[13],CB_SETCURSEL,2,0);set(23,"M"+strconv.Itoa(template));updateMorphPreview();set(41,"Male gray morph references selected; face texture uses its separate skin-base library.");updateSheet();if imagePath!=""{matchPhoto()};case id==2:genderMode="F";gender="F";refreshMorphTemplateSelector();send.Call(ctrls[13],CB_SETCURSEL,1,0);set(23,"F"+strconv.Itoa(template));updateMorphPreview();set(41,"Female gray morph references selected; face texture uses its separate skin-base library.");updateSheet();if imagePath!=""{matchPhoto()};case id==3:sel,_,_:=send.Call(ctrls[3],CB_GETCURSEL,0,0);if sel>=20{return 0};template=int(sel)+1;set(23,gender+strconv.Itoa(template));updateSheet();updateMorphPreview();case id==4:beginPicker(false);case id==5:exportMorphSheetAsync();case id==7:importTemplateImage();case id==9:beginCalibration();case id==10:matchPhoto();case id==11:gridPickerMode="M";beginPicker(false);case id==12:gridPickerMode="F";beginPicker(false);case id==226:sel,_,_:=send.Call(ctrls[226],CB_GETCURSEL,0,0);if sel<5{faceTemplateNumber=int(sel)+1;autoFaceTemplate=false;set(223,"Auto-pick skin base: OFF (manual face base)");set(221,fmt.Sprintf("Manual face skin base: %s%d",gender,faceTemplateNumber))};case id==8:exec.Command("rundll32.exe","url.dll,FileProtocolHandler","https://www.youtube.com/watch?v=WtWG9ZIxtes").Start();case id==6:for k:=range values{values[k]=50};drawGroup();case id>=50&&id<62:active=groups[id-50].name;drawGroup()};case WM_HSCROLL:for i:=0;i<8;i++{if l==ctrls[110+i]{for _,g:=range groups{if g.name==active&&i<len(g.items){v,_,_:=send.Call(ctrls[110+i],TBM_GETPOS,0,0);values[g.name+" / "+g.items[i]]=int(v);set(120+i,strconv.Itoa(int(v)));scheduleSheetUpdate()}}}}};r,_,_:=def.Call(h,uintptr(m),w,l);return r}
 
 const currentVersion="v0.9.32"
 const releaseEndpoint="https://api.github.com/repos/Becksploder2/CAWForge/releases/latest"
@@ -1357,7 +1371,7 @@ func main(){
  send.Call(ctrls[304],CB_SETCURSEL,0,0)
  ctl("EDIT","Burnt orange and white plaid",30,275,650,35,305,WS_BORDER);
  ctl("STATIC","Supports original solid, stripe, plaid, check and star PNGs. Saved in your Pictures/CAWForge/Graphics folder. Text-to-image AI is not available in this offline generator.",30,390,980,70,306,0);
- ctl("BUTTON","Generate Graphic PNG",30,330,280,42,307,0);
+ ctl("BUTTON","Generate Graphic PNG",30,330,280,42,307,0);ctl("BUTTON","Open Graphics Folder",325,330,270,42,308,0);
  ctl("STATIC","Theme:",635,734,55,24,0,0)
  ctl("COMBOBOX","",690,730,260,190,401,CBS_DROPDOWNLIST)
  for _,label:=range []string{"Original Studio","WWE 2K22 (original if installed)","WWE 2K23 (original if installed)","WWE 2K24 (original if installed)","WWE 2K25 (original if installed)","WWE 2K26 (original if installed)","Custom Image"}{send.Call(ctrls[401],CB_ADDSTRING,0,uintptr(unsafe.Pointer(ptr(label))))}
