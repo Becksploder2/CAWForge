@@ -115,5 +115,13 @@ def masked_composite(source, template, source_rect, target_rect, mask):
     coverage = cv2.warpAffine(mask.astype(np.float32),matrix,(width,height),
                               flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
     coverage = np.clip(coverage,0,1)
+    # Class segmentation can have a sharp pixel edge even when the original
+    # face is naturally soft. Feather only the outer silhouette *after*
+    # geometry alignment. Excluded hair/neck stay at zero in the interior,
+    # while the skin edge fades into the already colour-matched UV base.
+    # The padding from the 19-class mask is not a facial landmark alignment.
+    sigma = max(2.5, min(11.0, tw * .018))
+    coverage = cv2.GaussianBlur(coverage,(0,0),sigmaX=sigma,sigmaY=sigma)
+    coverage = np.clip(coverage,0,1)
     output = warped.astype(np.float32)*coverage[:,:,None] + template.astype(np.float32)*(1-coverage[:,:,None])
     return np.clip(np.rint(output),0,255).astype(np.uint8)
