@@ -107,14 +107,14 @@ def masked_composite(source, template, source_rect, target_rect, mask):
         raise ValueError("Face parser mask dimensions must match source photo")
     if min(sw,sh,tw,th) < 48:
         raise ValueError("Detected face region too small")
-    scale_x,scale_y = tw/sw,th/sh
-    matrix = np.float32([[scale_x,0,tx-sx*scale_x],[0,scale_y,ty-sy*scale_y]])
-    height,width = template.shape[:2]
-    warped = cv2.warpAffine(source,matrix,(width,height),flags=cv2.INTER_CUBIC,
-                            borderMode=cv2.BORDER_REFLECT_101)
-    coverage = cv2.warpAffine(mask.astype(np.float32),matrix,(width,height),
-                              flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
-    coverage = np.clip(coverage,0,1)
+    # Fit the visible face skin to the full calibrated UV face area rather
+    # than blindly scaling the coarse Haar detector rectangle. This moves
+    # the photo, never the UV layout or the underlying template features.
+    from face_fit_geometry import face_fit_transform, warp_photo_and_mask
+    matrix, fitted_rect = face_fit_transform(
+        source_rect,target_rect,mask,source_shape=source.shape)
+    warped, coverage = warp_photo_and_mask(
+        source,template.shape,matrix,mask)
     # Class segmentation can have a sharp pixel edge even when the original
     # face is naturally soft. Feather only the outer silhouette *after*
     # geometry alignment. Excluded hair/neck stay at zero in the interior,
