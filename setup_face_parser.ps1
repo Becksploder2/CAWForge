@@ -38,7 +38,7 @@ try {
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash.ToLowerInvariant()
     if ($actual -ne $expected) { throw 'Downloaded model SHA-256 differs from the upstream GitHub release. Installation refused.' }
     $env:CAWFORGE_TEST_FACE_MODEL = $tmp
-    & $python -c "import os,onnxruntime as ort; s=ort.InferenceSession(os.environ['CAWFORGE_TEST_FACE_MODEL'],providers=['CPUExecutionProvider']); i=s.get_inputs(); o=s.get_outputs(); assert len(i)==1 and len(i[0].shape)==4 and i[0].shape[1]==3, 'Model input must be NCHW RGB'; assert any(len(x.shape)==4 and x.shape[1]==19 for x in o), 'Model output must have 19 face classes'; print('Compatible face parsing session loaded')"
+    & $python -c "import os,numpy as np,onnxruntime as ort; s=ort.InferenceSession(os.environ['CAWFORGE_TEST_FACE_MODEL'],providers=['CPUExecutionProvider']); i=s.get_inputs(); assert len(i)==1 and len(i[0].shape)==4 and i[0].shape[1]==3, 'Expected one NCHW RGB input'; y=s.run(None,{i[0].name:np.zeros((1,3,512,512),dtype=np.float32)}); assert len(y)>0 and y[0].ndim==4 and y[0].shape[0]==1 and y[0].shape[1]==19, 'Model runtime output must be NCHW with 19 class channels'; print('Actual verified face parsing output:',y[0].shape)"
     if ($LASTEXITCODE -ne 0) { throw 'ONNX model cannot be loaded by the installed runtime' }
     Move-Item -LiteralPath $tmp -Destination $destination -Force
     Write-Host 'Hair/neck segmentation model installed and verified. Restart CAWForge.' -ForegroundColor Green
