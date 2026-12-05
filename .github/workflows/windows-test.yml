@@ -6,6 +6,7 @@ on:
     paths:
       - 'main.go'
       - 'template_export_test.go'
+      - 'graphic_generator_test.go'
       - 'install_uploaded_face_templates.py'
       - 'test_uploaded_face_templates.py'
       - 'face_parsing_backend.py'
@@ -61,7 +62,7 @@ jobs:
       - name: Verify no-photo export using Go unit tests
         shell: pwsh
         run: |
-          go test -v main.go template_export_test.go
+          go test -v main.go template_export_test.go graphic_generator_test.go
       - name: Create isolated face-scanner Python environment
         shell: pwsh
         run: |
