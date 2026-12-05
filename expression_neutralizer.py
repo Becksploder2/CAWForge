@@ -91,8 +91,9 @@ def neutralize_mild_expression(source, face_rect, model_path=None, *, labels=Non
     displacement*=taper
     # Clamp sampling to the source image, not the local patch, to prevent
     # visible straight-line patch seams.
-    map_y=np.clip(grid_y-displacement,0,source.shape[0]-1)
-    remapped=cv2.remap(source,grid_x,map_y,interpolation=cv2.INTER_LINEAR,
+    map_y=np.ascontiguousarray(np.clip(grid_y-displacement,0,source.shape[0]-1).astype(np.float32))
+    map_x=np.ascontiguousarray(grid_x.astype(np.float32))
+    remapped=cv2.remap(source,map_x,map_y,interpolation=cv2.INTER_LINEAR,
                        borderMode=cv2.BORDER_REFLECT_101)
     result=source.copy()
     result[cy0:cy1,cx0:cx1]=remapped
