@@ -66,7 +66,7 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 $model).Hash.ToLowerInvariant()
           if ($hash -ne '0d9bd318e46987c3bdbfacae9e2c0f461cae1c6ac6ea6d43bbe541a91727e33f') { throw 'Upstream ONNX model checksum mismatch' }
           $env:CAWFORGE_TEST_FACE_MODEL = $model
-          python -c "import os,onnxruntime as ort; s=ort.InferenceSession(os.environ['CAWFORGE_TEST_FACE_MODEL'],providers=['CPUExecutionProvider']); assert len(s.get_inputs())==1 and s.get_inputs()[0].shape[1]==3; assert any(len(o.shape)==4 and o.shape[1]==19 for o in s.get_outputs()); print('Model loaded with 19 classes')"
+          python -c "import os,numpy as np,onnxruntime as ort; s=ort.InferenceSession(os.environ['CAWFORGE_TEST_FACE_MODEL'],providers=['CPUExecutionProvider']); i=s.get_inputs(); assert len(i)==1 and len(i[0].shape)==4 and i[0].shape[1]==3, 'Expected one NCHW RGB input'; y=s.run(None,{i[0].name:np.zeros((1,3,512,512),dtype=np.float32)}); assert len(y)>0 and y[0].ndim==4 and y[0].shape[0]==1 and y[0].shape[1]==19, 'Model runtime output must be NCHW with 19 class channels'; print('Actual verified face parsing output:',y[0].shape)"
           if ($LASTEXITCODE -ne 0) { throw 'ONNX model could not be loaded' }
       - name: Stage verified user-supplied ten skin bases
         shell: pwsh
