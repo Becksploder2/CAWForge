@@ -8,8 +8,10 @@ class FaceFitTests(unittest.TestCase):
         matrix, bounds=face_fit_transform((20,30,180,220),(250,150,340,430))
         left=np.array([20,30,1],np.float32)
         right=np.array([200,250,1],np.float32)
-        np.testing.assert_allclose(matrix@left,[250,150],atol=.01)
-        np.testing.assert_allclose(matrix@right,[590,580],atol=.01)
+        self.assertAlmostEqual(float(matrix[0,0]),float(matrix[1,1]),places=5)
+        np.testing.assert_allclose(matrix@np.array([110,140,1],np.float32),[420,365],atol=.01)
+        self.assertGreaterEqual(float((matrix@left)[0]),250)
+        self.assertLessEqual(float((matrix@right)[0]),590)
         self.assertEqual(bounds,(20,30,180,220))
 
     def test_segmentation_fits_visible_face_not_broad_detector_rectangle(self):
@@ -19,9 +21,10 @@ class FaceFitTests(unittest.TestCase):
                                          (190,135,460,510),mask,source_shape=(500,500,3))
         self.assertGreater(bounds[0],125)
         self.assertGreater(bounds[1],100)
-        # The *visible mask* spans almost the entire template face.
-        self.assertLess(abs((matrix@np.array([145,120,1]))[0]-190),15)
-        self.assertLess(abs((matrix@np.array([325,320,1]))[0]-650),15)
+        # The full visible face fits within the template without stretching.
+        self.assertAlmostEqual(float(matrix[0,0]),float(matrix[1,1]),places=5)
+        self.assertGreaterEqual(float((matrix@np.array([145,120,1]))[0]),190)
+        self.assertLessEqual(float((matrix@np.array([325,320,1]))[0]),650)
 
     def test_missing_skin_mask_uses_detector_rectangle(self):
         mask=np.zeros((500,500),np.float32)
@@ -36,6 +39,19 @@ class FaceFitTests(unittest.TestCase):
         self.assertGreater(float(coverage[390,415]),.99)
         self.assertEqual(float(coverage[20,20]),0.)
         self.assertEqual(tuple(warped[390,415]),(211,105,80))
+
+    def test_wide_template_cannot_stretch_face_eyes_and_mouth(self):
+        transform,_=face_fit_transform((40,50,200,280),(120,150,560,400))
+        self.assertAlmostEqual(float(transform[0,0]),float(transform[1,1]),places=5)
+        left_eye=np.array([90,130,1.],np.float32)
+        right_eye=np.array([190,130,1.],np.float32)
+        nose=np.array([140,190,1.],np.float32)
+        left_t=transform@left_eye
+        right_t=transform@right_eye
+        nose_t=transform@nose
+        self.assertAlmostEqual(float(right_t[0]-left_t[0]),float((190-90)*transform[1,1]),places=3)
+        self.assertAlmostEqual(float(left_t[1]),float(right_t[1]),places=3)
+        self.assertAlmostEqual(float(nose_t[0]),float((left_t[0]+right_t[0])/2),places=3)
 
     def test_rejects_incompatible_mask(self):
         with self.assertRaisesRegex(ValueError,"does not match"):
