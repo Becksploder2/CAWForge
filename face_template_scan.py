@@ -245,12 +245,10 @@ def composite(source, template, source_rect, target_rect):
         raise ValueError("Face region insufficient for high-quality alignment")
     # Use the face bounding geometry rather than assuming the source face
     # occupies the center of the original photograph.
-    scale_x, scale_y = tw/sw, th/sh
-    transform = np.float32([[scale_x, 0, tx - sx*scale_x],
-                            [0, scale_y, ty - sy*scale_y]])
-    height, width = template.shape[:2]
-    warped = cv2.warpAffine(source, transform, (width, height),
-                            flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101)
+    from face_fit_geometry import face_fit_transform, warp_photo_and_mask
+    transform, _ = face_fit_transform(source_rect, target_rect,
+                                      source_shape=source.shape)
+    warped, valid = warp_photo_and_mask(source,template.shape,transform)
     mask = np.zeros((height, width), dtype=np.float32)
     cx, cy = tx+tw/2, ty+th/2
     cv2.ellipse(mask, (round(cx), round(cy)),
@@ -258,6 +256,7 @@ def composite(source, template, source_rect, target_rect):
                 0, 0, 360, 1, -1)
     mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=max(3,tw*.065),
                             sigmaY=max(3,th*.065))
+    mask *= valid
     # Keep UV template pixel data elsewhere untouched.
     result = (warped.astype(np.float32)*mask[:,:,None] +
               template.astype(np.float32)*(1-mask[:,:,None]))
