@@ -156,6 +156,7 @@ var textureProgressPath string
 var textureProgressPercent int
 var autoFaceLastSelected string
 var autoFaceLowConfidence bool
+var textureExpressionNote string
 type textureProgressEvent struct{
  Stage string `json:"stage"`
  Percent int `json:"percent"`
@@ -381,10 +382,16 @@ func generateTexture(photoPath,outPath,templatePath,progressDir string,autoTempl
  var summary struct{
   SelectedTemplate string `json:"selected_template"`
   AutoTemplate *struct{LowConfidence bool `json:"low_confidence"`} `json:"auto_template"`
+  Expression *struct{Applied bool `json:"applied"`; Status string `json:"status"`; Note string `json:"note"`} `json:"expression_preparation"`
  }
  if json.Unmarshal(bytes.TrimSpace(logs),&summary)==nil && summary.SelectedTemplate!=""{
   matchMu.Lock();autoFaceLastSelected=filepath.Base(summary.SelectedTemplate)
   autoFaceLowConfidence=summary.AutoTemplate!=nil&&summary.AutoTemplate.LowConfidence
+  textureExpressionNote=""
+  if summary.Expression!=nil {
+   if summary.Expression.Applied {textureExpressionNote=" Mild mouth-corner expression correction applied (not full neutral-face synthesis)."}
+   if summary.Expression.Note!=""&&!summary.Expression.Applied {textureExpressionNote=" Expression unchanged: "+summary.Expression.Note+"."}
+  }
   matchMu.Unlock()
  }
  return nil
@@ -473,7 +480,7 @@ func startTexture(){
  }
  templatePath,templateErr:=resolveFaceTextureTemplate(selectedGender,selectedNumber)
  if templateErr!=nil{alert(templateErr.Error());return}
- matchMu.Lock();autoFaceLastSelected="";autoFaceLowConfidence=false;matchMu.Unlock()
+ matchMu.Lock();autoFaceLastSelected="";autoFaceLowConfidence=false;textureExpressionNote="";matchMu.Unlock()
  textureBusy=true
  send.Call(ctrls[219],PBM_SETPOS,0,0)
  if removeHair {
@@ -518,6 +525,7 @@ func startTexture(){
    faceTextureStatus="Face texture saved with "+selectedLabel+" (inspect alignment): "+path
    if !removeHair{faceTextureStatus+=" [Hair/neck removal unavailable: model not installed; original hair may remain.]"}
    if autoFaceLowConfidence{faceTextureStatus="LOW CONFIDENCE skin base: manually verify "+selectedLabel+". "+faceTextureStatus}
+   faceTextureStatus+=textureExpressionNote
    faceTexturePreviewPath=path
   }
   matchMu.Unlock()
