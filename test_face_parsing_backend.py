@@ -49,6 +49,24 @@ class FaceParserTests(unittest.TestCase):
             self.assertLess(float(mask[470,245]),0.05)
             self.assertGreater(float(mask[190,245]),0.9)
 
+    def test_below_chin_accessory_is_outside_face_mask(self):
+        class AllSkinSession(Session):
+            def run(self, unused, payload):
+                logits=np.full((1,19,512,512),-10.,np.float32)
+                logits[:,1,:,:]=10.0
+                return [logits]
+        with tempfile.TemporaryDirectory() as folder:
+            model=Path(folder)/"face_parsing.onnx"
+            model.write_bytes(b"test model stub")
+            photo=np.full((512,512,3),(185,124,100),np.uint8)
+            # Simulates the small colored source-photo fragment visible below
+            # the chin in an exported skin UV. Model may call it skin.
+            photo[445:482,195:255]=(36,205,154)
+            mask=make_face_detail_mask(photo,(64,64,380,380),model,
+                session_factory=lambda path:AllSkinSession())
+            self.assertLess(float(mask[460,220]),.02)
+            self.assertGreater(float(mask[320,220]),.95)
+
     def test_alignment_warps_real_mask_not_source_hair(self):
         photo=np.full((512,512,3),(196,135,98),np.uint8)
         photo[0:120,:]=[240,210,110]  # blonde hair
