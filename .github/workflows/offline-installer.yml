@@ -40,7 +40,7 @@ jobs:
           $env:GOOS='windows'
           $env:GOARCH='amd64'
           $env:CGO_ENABLED='0'
-          go test -v main.go template_export_test.go
+          go test -v main.go template_export_test.go graphic_generator_test.go
           if ($LASTEXITCODE -ne 0) { throw 'Go regression tests failed' }
           go build -ldflags='-H windowsgui' -o CAWForge_Studio_Windows.exe main.go
           if ($LASTEXITCODE -ne 0) { throw 'Windows GUI compilation failed' }
