@@ -103,17 +103,69 @@ jobs:
           $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
           & $python -m unittest -v test_face_template_scan
           if ($LASTEXITCODE -ne 0) { throw 'Face-template/live-preview tests failed' }
-      - name: Stage app and preserve template folders
+      - name: Bundle face scanner with ONNX Runtime for standalone Windows tests
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/CAWForge | Out-Null
-          Copy-Item CAWForge_Studio_Windows.exe dist/CAWForge/
-          if (Test-Path assets) { Copy-Item assets dist/CAWForge/assets -Recurse }
-          foreach ($file in @('viewer.html','ai_behavior_studio.html','neutral_face_reference.py','face_template_scan.py','setup_face_scanner.ps1','install_uploaded_face_templates.py','face_parsing_backend.py','FACE_PARSING_SETUP.md','setup_face_parser.ps1','Enable Hair Removal.cmd')) {
-            if (Test-Path $file) { Copy-Item $file dist/CAWForge/ }
+          $ErrorActionPreference = 'Stop'
+          $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
+          & $python -m pip install --no-cache-dir 'onnxruntime>=1.17,<2' 'pyinstaller>=6.14,<7'
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to install ONNX and PyInstaller build dependencies' }
+          & $python -m PyInstaller --noconfirm --clean --onedir --name face-scanner --console --hidden-import face_parsing_backend --collect-all cv2 --collect-all onnxruntime --collect-submodules onnxruntime face_template_scan.py
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to build self-contained face scanner' }
+          & '.\\dist\\face-scanner\\face-scanner.exe' --help
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen face scanner did not start' }
+      - name: Download and validate actual 19-class face parsing model
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist/CAWForge/assets/models | Out-Null
+          $model = Join-Path (Get-Location) 'dist/CAWForge/assets/models/face_parsing.onnx'
+          Invoke-WebRequest -Uri 'https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18.onnx' -OutFile $model
+          $expected = '0d9bd318e46987c3bdbfacae9e2c0f461cae1c6ac6ea6d43bbe541a91727e33f'
+          $actual = (Get-FileHash -Algorithm SHA256 $model).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Face model SHA256 mismatch: $actual; refusing to package" }
+          $env:CAWFORGE_TEST_FACE_MODEL = $model
+          $python = Join-Path (Get-Location) '.ci-face-venv/Scripts/python.exe'
+          & $python -c "import os,onnxruntime as ort; s=ort.InferenceSession(os.environ['CAWFORGE_TEST_FACE_MODEL'],providers=['CPUExecutionProvider']); assert len(s.get_inputs())==1 and s.get_inputs()[0].shape[1]==3; assert any(len(o.shape)==4 and o.shape[1]==19 for o in s.get_outputs()); print('19-class face model verified')"
+          if ($LASTEXITCODE -ne 0) { throw 'Face parser could not load model' }
+      - name: Stage full standalone Windows test bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item CAWForge_Studio_Windows.exe dist/CAWForge/ -Force
+          Copy-Item dist/face-scanner dist/CAWForge/face-scanner -Recurse -Force
+          # The supplied original full-colour UV templates are a separate protected
+          # asset pack. Do not silently overwrite them with generic gray placeholders.
+          if (Test-Path assets/templates) { Copy-Item assets/templates dist/CAWForge/assets/templates -Recurse -Force }
+          if (Test-Path assets/morph-templates) { Copy-Item assets/morph-templates dist/CAWForge/assets/morph-templates -Recurse -Force }
+          foreach ($file in @('viewer.html','ai_behavior_studio.html','neutral_face_reference.py','FACE_PARSING_SETUP.md','MORPH_VS_FACE_TEMPLATE_LIBRARIES.md','THIRD_PARTY_NOTICES.txt')) {
+            if (Test-Path $file) { Copy-Item $file dist/CAWForge/ -Force }
           }
-          Write-Host 'Face Texture Studio uses the built-in face scanner/ONNX pipeline. Standalone test ZIP still needs a local scanner runtime; use offline installer for self-contained distribution.'
-      - name: Upload test ZIP (not a public release)
+          $manifest = @{
+            build = 'Windows-Test-Bundled-Scanner-ONNX'
+            bundled_scanner = 'face-scanner/face-scanner.exe'
+            model = 'assets/models/face_parsing.onnx'
+            model_sha256 = '0d9bd318e46987c3bdbfacae9e2c0f461cae1c6ac6ea6d43bbe541a91727e33f'
+            requires_external_python = $false
+            requires_first_run_model_download = $false
+          }
+          $manifest | ConvertTo-Json | Set-Content -Encoding utf8 dist/CAWForge/offline_bundle_manifest.json
+      - name: Verify shipped model and scanner really exist together
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path (Get-Location) 'dist/CAWForge'
+          $scanner = Join-Path $root 'face-scanner/face-scanner.exe'
+          $model = Join-Path $root 'assets/models/face_parsing.onnx'
+          foreach ($p in @($scanner,$model,(Join-Path $root 'CAWForge_Studio_Windows.exe'))) {
+            if (!(Test-Path -LiteralPath $p)) { throw "Missing required bundled component: $p" }
+          }
+          & $scanner --help
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged scanner failed to launch' }
+          $hash=(Get-FileHash -Algorithm SHA256 $model).Hash.ToLowerInvariant()
+          if ($hash -ne '0d9bd318e46987c3bdbfacae9e2c0f461cae1c6ac6ea6d43bbe541a91727e33f') { throw 'Packaged ONNX checksum changed' }
+          Write-Host 'Packaged Windows test includes real ONNX model and complete local scanner; no first-run model installer required.'
+      - name: Upload test ZIP (bundled ONNX/scanner; not a public release)
         uses: actions/upload-artifact@v5
         with:
           name: CAWForge-Windows-Test
