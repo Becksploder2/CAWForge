@@ -59,6 +59,22 @@ class FaceParserTests(unittest.TestCase):
         self.assertTrue(np.array_equal(output[220,415],base[220,415]))
         self.assertGreater(int(output[400,415,0]),140)
 
+    def test_segmented_silhouette_has_soft_edge_without_losing_face_center(self):
+        photo=np.full((400,400,3),(220,170,130),np.uint8)
+        base=np.full((820,820,3),(145,108,87),np.uint8)
+        mask=np.zeros((400,400),np.float32)
+        mask[80:320,80:320]=1
+        out=masked_composite(photo,base,(0,0,400,400),(210,210,400,400),mask)
+        # Fully protected facial skin stays intact away from the border.
+        self.assertTrue(np.array_equal(out[410,410],photo[200,200]))
+        # Non-face UV pixels remain the unchanged skin base.
+        self.assertTrue(np.array_equal(out[50,50],base[50,50]))
+        # The alpha boundary must contain smoothly mixed pixels, not jump
+        # directly from the unmodified photograph to the under-skin base.
+        boundary=out[410,290]
+        self.assertGreater(int(boundary[0]),int(base[410,290,0]))
+        self.assertLess(int(boundary[0]),int(photo[200,200,0]))
+
     def test_incompatible_model_output_fails(self):
         class BadSession(Session):
             def run(self, *_):
