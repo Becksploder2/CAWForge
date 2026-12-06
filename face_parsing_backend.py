@@ -105,6 +105,28 @@ def make_face_detail_mask(source, face_rect, model_path, session_factory=None):
     return np.clip(keep, 0, 1)
 
 
+def soften_face_cutout_edge(coverage, target_width):
+    """Erase fringe pixels and fade the silhouette without blurring face RGB.
+
+    Uses distance inside a real/ellipse foreground mask so the pasted image
+    becomes fully transparent at its outermost edge; interior facial detail
+    remains at full strength. Produces no halo outside the segmentation.
+    """
+    alpha=np.clip(np.asarray(coverage,dtype=np.float32),0,1)
+    if alpha.ndim!=2:
+        raise ValueError("Face coverage must be two-dimensional")
+    interior=(alpha>.35).astype(np.uint8)
+    if not interior.any():
+        return np.zeros_like(alpha)
+    distance=cv2.distanceTransform(interior,cv2.DIST_L2,5)
+    # Remove a narrow fringe first, then make a gradual, natural UV skin fade.
+    inset=max(1.0,min(5.0,float(target_width)*.006))
+    fade=max(8.0,min(38.0,float(target_width)*.070))
+    strength=np.clip((distance-inset)/fade,0,1)
+    strength=strength*strength*(3-2*strength)
+    result=alpha*strength
+    return np.clip(result,0,1)
+
 def masked_composite(source, template, source_rect, target_rect, mask):
     """Affine-warp a genuine face-parser mask with the facial photo."""
     sx,sy,sw,sh = source_rect
@@ -121,22 +143,7 @@ def masked_composite(source, template, source_rect, target_rect, mask):
         source_rect,target_rect,mask,source_shape=source.shape)
     warped, coverage = warp_photo_and_mask(
         source,template.shape,matrix,mask)
-    # Class segmentation can have a sharp pixel edge even when the original
-    # face is naturally soft. Feather only the outer silhouette *after*
-    # geometry alignment. Excluded hair/neck stay at zero in the interior,
-    # while the skin edge fades into the already colour-matched UV base.
-    # The padding from the 19-class mask is not a facial landmark alignment.
-    # Strong outer transition while retaining inner face texture.
-    # Distance from segmented edge controls opacity; unlike image blur,
-    # alpha feathering cannot smear eyes, brows, nose, or lips.
-    raw=np.clip(coverage,0,1).astype(np.float32)
-    binary=(raw>.25).astype(np.uint8)
-    inner=cv2.distanceTransform(binary,cv2.DIST_L2,5)
-    boundary_width=max(9.0,min(34.0,tw*.065))
-    falloff=np.clip(inner/boundary_width,0,1)
-    falloff=falloff*falloff*(3-2*falloff)
-    sigma=max(6.0,min(20.0,tw*.035))
-    feather=cv2.GaussianBlur(raw,(0,0),sigmaX=sigma,sigmaY=sigma)
-    coverage=np.clip(feather*(.30+.70*falloff),0,1)
+    # Remove the photo cutout edge; leave the center fully detailed.
+    coverage=soften_face_cutout_edge(coverage,tw)
     output = warped.astype(np.float32)*coverage[:,:,None] + template.astype(np.float32)*(1-coverage[:,:,None])
     return np.clip(np.rint(output),0,255).astype(np.uint8)
