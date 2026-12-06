@@ -315,6 +315,13 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
         raise ValueError("Output must not overwrite original photo, template, or calibration")
     source = load_rgb(original)
     src_box = detect_face(source)
+    source_sidecar = original.with_suffix(".landmarks.json")
+    rotation={"applied":False,"degrees":0.0,"status":"manual-landmarks"}
+    if not source_sidecar.exists():
+        from face_rotation import auto_level_face
+        source,rotation=auto_level_face(source,src_box)
+        emit_progress(progress_dir,"Eye-line preparation: "+rotation["status"],
+                      8,source,src_box)
     expression = {"applied": False, "status": "not-requested",
                   "note": "Expression geometry was not changed"}
     # Source expressions are relaxed *before* skin-base choice and alignment
@@ -352,7 +359,6 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
         from template_cleanup import remove_template_ears
         scaled_template,ear_cleanup = remove_template_ears(
             scaled_template,scaled_target,face_parser_model)
-    source_sidecar = original.with_suffix(".landmarks.json")
     target_info = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.exists() else {}
     matched_template = match_template_skin(source, scaled_template, src_box, scaled_target)
     emit_progress(progress_dir, "Under-skin auto-matched to reference cheeks", 60, matched_template)
@@ -395,6 +401,7 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
               "selected_template": str(target), "auto_template": auto_match,
               "hair_neck_removed": bool(face_parser_model is not None and mode.startswith("ONNX")),
               "expression_preparation": expression,
+              "photo_auto_rotation": rotation,
               "template_ear_cleanup": ear_cleanup,
               "size": [SIZE, SIZE],
               "warning": (("Five-point calibration used. " if mode == "five-point calibrated alignment" else "Face-rectangle mapping is not eye/nose/mouth landmark calibration. ") + 
