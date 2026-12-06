@@ -258,6 +258,8 @@ def composite(source, template, source_rect, target_rect):
     mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=max(3,tw*.065),
                             sigmaY=max(3,th*.065))
     mask *= valid
+    from face_parsing_backend import soften_face_cutout_edge
+    mask=soften_face_cutout_edge(mask,tw)
     # Keep UV template pixel data elsewhere untouched.
     result = (warped.astype(np.float32)*mask[:,:,None] +
               template.astype(np.float32)*(1-mask[:,:,None]))
@@ -302,6 +304,8 @@ def landmark_composite(source, template, source_points, target_points, target_re
     bounded = np.zeros_like(mask)
     bounded[max(0,y):y+h,max(0,x):x+w] = 1
     mask *= bounded
+    from face_parsing_backend import soften_face_cutout_edge
+    mask=soften_face_cutout_edge(mask,w)
     return np.rint(warped*mask[:,:,None]+template*(1-mask[:,:,None])).clip(0,255).astype(np.uint8)
 
 
