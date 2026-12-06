@@ -9,7 +9,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-FACE_CLASSES = tuple(range(1, 14))  # skin, brows, eyes, glasses, ears, nose, lips
+# Keep facial features but never copy source ear skin/rings into the UV.
+# Ear classes (7,8,9) are handled independently on the template skin base.
+FACE_CLASSES = tuple(i for i in range(1,14) if i not in (7,8,9))
 HAIR_CLASS = 17
 NECK_CLASSES = (14, 15)
 
@@ -95,7 +97,7 @@ def make_face_detail_mask(source, face_rect, model_path, session_factory=None):
     # Brows, eyelids, eyes, nose and lips can be disconnected from the
     # skin component. Preserve those class-labelled pixels separately,
     # but only inside the detected facial rectangle (not loose hair).
-    detail_classes = np.isin(classes, list(range(2,14)))
+    detail_classes = np.isin(classes, [2,3,4,5,6,10,11,12,13])
     details = detail_classes & (region > 0)
     keep = (skin_main | details).astype(np.float32)
     # Near-boundary smoothing only, not an ellipse pasted over hair.
@@ -124,8 +126,17 @@ def masked_composite(source, template, source_rect, target_rect, mask):
     # geometry alignment. Excluded hair/neck stay at zero in the interior,
     # while the skin edge fades into the already colour-matched UV base.
     # The padding from the 19-class mask is not a facial landmark alignment.
-    sigma = max(2.5, min(11.0, tw * .018))
-    coverage = cv2.GaussianBlur(coverage,(0,0),sigmaX=sigma,sigmaY=sigma)
-    coverage = np.clip(coverage,0,1)
+    # Strong outer transition while retaining inner face texture.
+    # Distance from segmented edge controls opacity; unlike image blur,
+    # alpha feathering cannot smear eyes, brows, nose, or lips.
+    raw=np.clip(coverage,0,1).astype(np.float32)
+    binary=(raw>.25).astype(np.uint8)
+    inner=cv2.distanceTransform(binary,cv2.DIST_L2,5)
+    boundary_width=max(9.0,min(34.0,tw*.065))
+    falloff=np.clip(inner/boundary_width,0,1)
+    falloff=falloff*falloff*(3-2*falloff)
+    sigma=max(6.0,min(20.0,tw*.035))
+    feather=cv2.GaussianBlur(raw,(0,0),sigmaX=sigma,sigmaY=sigma)
+    coverage=np.clip(feather*(.30+.70*falloff),0,1)
     output = warped.astype(np.float32)*coverage[:,:,None] + template.astype(np.float32)*(1-coverage[:,:,None])
     return np.clip(np.rint(output),0,255).astype(np.uint8)
