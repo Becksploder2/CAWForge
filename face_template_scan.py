@@ -344,6 +344,14 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
     scaled_target = (round(target_box[0]*SIZE/width), round(target_box[1]*SIZE/height),
                      round(target_box[2]*SIZE/width), round(target_box[3]*SIZE/height))
     scaled_template = cv2.resize(template, (SIZE, SIZE), interpolation=cv2.INTER_AREA)
+    # Remove visible ear details from the realistic UV base without touching
+    # original PNGs or the independent gray morph library. A missing parser
+    # never triggers a guessed or fabricated cleanup.
+    ear_cleanup={"applied":False,"status":"model-unavailable","pixels":0}
+    if face_parser_model is not None:
+        from template_cleanup import remove_template_ears
+        scaled_template,ear_cleanup = remove_template_ears(
+            scaled_template,scaled_target,face_parser_model)
     source_sidecar = original.with_suffix(".landmarks.json")
     target_info = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.exists() else {}
     matched_template = match_template_skin(source, scaled_template, src_box, scaled_target)
@@ -387,6 +395,7 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
               "selected_template": str(target), "auto_template": auto_match,
               "hair_neck_removed": bool(face_parser_model is not None and mode.startswith("ONNX")),
               "expression_preparation": expression,
+              "template_ear_cleanup": ear_cleanup,
               "size": [SIZE, SIZE],
               "warning": (("Five-point calibration used. " if mode == "five-point calibrated alignment" else "Face-rectangle mapping is not eye/nose/mouth landmark calibration. ") + 
                           "Skin underlayer auto-matched from cheek samples (not generative inpainting). Inspect in WWE 2K26; 3D accessories require separate assets. "
