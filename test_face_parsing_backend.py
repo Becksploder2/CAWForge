@@ -87,13 +87,12 @@ class FaceParserTests(unittest.TestCase):
         self.assertTrue(np.array_equal(out[410,410],photo[200,200]))
         # Non-face UV pixels remain the unchanged skin base.
         self.assertTrue(np.array_equal(out[50,50],base[50,50]))
-        # The alpha boundary must contain smoothly mixed pixels, not jump
-        # directly from the unmodified photograph to the under-skin base.
-        # The face-fit stage maps the segmentation's leftmost visible skin
-        # edge (source x=80) onto target x=210. x=290 lies inside the face.
-        boundary=out[410,210]
-        self.assertGreater(int(boundary[0]),int(base[410,210,0]))
-        self.assertLess(int(boundary[0]),int(photo[200,200,0]))
+        # At the original cutout edge, the photo must be *fully removed*.
+        # A little farther inside, the opacity gradually rises to full.
+        self.assertTrue(np.array_equal(out[410,210],base[410,210]))
+        transition=out[410,230]
+        self.assertGreater(int(transition[0]),int(base[410,230,0]))
+        self.assertLess(int(transition[0]),int(photo[200,200,0]))
 
     def test_incompatible_model_output_fails(self):
         class BadSession(Session):
