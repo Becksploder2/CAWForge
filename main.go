@@ -157,6 +157,7 @@ var textureProgressPercent int
 var autoFaceLastSelected string
 var autoFaceLowConfidence bool
 var textureExpressionNote string
+var textureRotationNote string
 type textureProgressEvent struct{
  Stage string `json:"stage"`
  Percent int `json:"percent"`
@@ -383,11 +384,14 @@ func generateTexture(photoPath,outPath,templatePath,progressDir string,autoTempl
   SelectedTemplate string `json:"selected_template"`
   AutoTemplate *struct{LowConfidence bool `json:"low_confidence"`} `json:"auto_template"`
   Expression *struct{Applied bool `json:"applied"`; Status string `json:"status"`; Note string `json:"note"`} `json:"expression_preparation"`
+  Rotation *struct{Applied bool `json:"applied"`; Degrees float64 `json:"degrees"`; Status string `json:"status"`} `json:"photo_auto_rotation"`
  }
  if json.Unmarshal(bytes.TrimSpace(logs),&summary)==nil && summary.SelectedTemplate!=""{
   matchMu.Lock();autoFaceLastSelected=filepath.Base(summary.SelectedTemplate)
   autoFaceLowConfidence=summary.AutoTemplate!=nil&&summary.AutoTemplate.LowConfidence
   textureExpressionNote=""
+  textureRotationNote=""
+  if summary.Rotation!=nil && summary.Rotation.Applied {textureRotationNote=fmt.Sprintf(" Photo auto-rotated %.1f degrees to level eyes.",summary.Rotation.Degrees)}
   if summary.Expression!=nil {
    if summary.Expression.Applied {textureExpressionNote=" Mild mouth-corner expression correction applied (not full neutral-face synthesis)."}
    if summary.Expression.Note!=""&&!summary.Expression.Applied {textureExpressionNote=" Expression unchanged: "+summary.Expression.Note+"."}
@@ -480,7 +484,7 @@ func startTexture(){
  }
  templatePath,templateErr:=resolveFaceTextureTemplate(selectedGender,selectedNumber)
  if templateErr!=nil{alert(templateErr.Error());return}
- matchMu.Lock();autoFaceLastSelected="";autoFaceLowConfidence=false;textureExpressionNote="";matchMu.Unlock()
+ matchMu.Lock();autoFaceLastSelected="";autoFaceLowConfidence=false;textureExpressionNote="";textureRotationNote="";matchMu.Unlock()
  textureBusy=true
  send.Call(ctrls[219],PBM_SETPOS,0,0)
  if removeHair {
@@ -525,7 +529,7 @@ func startTexture(){
    faceTextureStatus="Face texture saved with "+selectedLabel+" (inspect alignment): "+path
    if !removeHair{faceTextureStatus+=" [Hair/neck removal unavailable: model not installed; original hair may remain.]"}
    if autoFaceLowConfidence{faceTextureStatus="LOW CONFIDENCE skin base: manually verify "+selectedLabel+". "+faceTextureStatus}
-   faceTextureStatus+=textureExpressionNote
+   faceTextureStatus+=textureRotationNote+textureExpressionNote
    faceTexturePreviewPath=path
   }
   matchMu.Unlock()
