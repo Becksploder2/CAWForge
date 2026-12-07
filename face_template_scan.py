@@ -313,7 +313,8 @@ def landmark_composite(source, template, source_points, target_points, target_re
     if error.max() > max(5, target_rect[2]*.075):
         raise ValueError("Landmark alignment residual too high; recalibrate or use a frontal photo")
     height, width = template.shape[:2]
-    warped = cv2.warpAffine(source, matrix, (width,height), flags=cv2.INTER_CUBIC)
+    from texture_quality import warp_face_high_quality
+    warped = warp_face_high_quality(source,matrix,template.shape)
     valid = cv2.warpAffine(np.ones(source.shape[:2],np.float32), matrix, (width,height))
     x,y,w,h = target_rect
     mask = np.zeros((height,width),np.float32)
@@ -387,7 +388,8 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
     height, width = template.shape[:2]
     scaled_target = (round(target_box[0]*SIZE/width), round(target_box[1]*SIZE/height),
                      round(target_box[2]*SIZE/width), round(target_box[3]*SIZE/height))
-    scaled_template = cv2.resize(template, (SIZE, SIZE), interpolation=cv2.INTER_AREA)
+    from texture_quality import resize_uv_template,source_quality_report
+    scaled_template = resize_uv_template(template,SIZE)
     # Remove visible ear details from the realistic UV base without touching
     # original PNGs or the independent gray morph library. A missing parser
     # never triggers a guessed or fabricated cleanup.
@@ -428,7 +430,7 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
     # Do not create a partially written file on failure.
     temporary = destination.with_name(destination.stem + ".tmp.png")
     try:
-        Image.fromarray(rendered).save(temporary, "PNG")
+        Image.fromarray(rendered).save(temporary, "PNG",compress_level=6)
         temporary.replace(destination)
         emit_progress(progress_dir, "820 x 820 face texture exported", 100, rendered)
     finally:
@@ -439,6 +441,7 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
               "hair_neck_removed": bool(face_parser_model is not None and mode.startswith("ONNX")),
               "expression_preparation": expression,
               "photo_auto_rotation": rotation,
+              "texture_quality": source_quality_report(src_box,scaled_target),
               "obstruction_cleanup": obstruction,
               "template_ear_cleanup": ear_cleanup,
               "size": [SIZE, SIZE],
