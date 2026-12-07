@@ -138,7 +138,9 @@ class FaceTemplateScanTests(unittest.TestCase):
             self.assertEqual(progress["stage"], "Source face detected")
             self.assertTrue(Path(progress["preview"]).exists())
             with Image.open(progress["preview"]) as image:
-                self.assertEqual(image.size, (100, 90))
+                # A detected face now deliberately zooms the live preview
+                # without modifying the source image or final UV export.
+                self.assertEqual(image.size, (77, 81))
             emit_progress(folder, "Face aligned and blended onto template", 80, preview)
             after = json.loads((folder/"progress.json").read_text(encoding="utf-8"))
             self.assertEqual(after["percent"], 80)
