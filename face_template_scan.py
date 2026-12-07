@@ -326,6 +326,15 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
         source,rotation=auto_level_face(source,src_box)
         emit_progress(progress_dir,"Eye-line preparation: "+rotation["status"],
                       8,source,src_box)
+    obstruction={"glasses":"model-unavailable","bangs":"model-unavailable",
+                 "piercings":"unsupported-no-detector"}
+    if face_parser_model is not None:
+        from face_obstruction_cleanup import clean_visible_obstructions
+        source,obstruction=clean_visible_obstructions(
+            source,src_box,face_parser_model)
+        emit_progress(progress_dir,"Accessory and fringe preprocessing: "+
+                      obstruction["glasses"]+", "+obstruction["bangs"],
+                      9,source,src_box)
     expression = {"applied": False, "status": "not-requested",
                   "note": "Expression geometry was not changed"}
     # Source expressions are relaxed *before* skin-base choice and alignment
@@ -406,6 +415,7 @@ def generate(photo, template_path, output, report=None, progress_dir=None,
               "hair_neck_removed": bool(face_parser_model is not None and mode.startswith("ONNX")),
               "expression_preparation": expression,
               "photo_auto_rotation": rotation,
+              "obstruction_cleanup": obstruction,
               "template_ear_cleanup": ear_cleanup,
               "size": [SIZE, SIZE],
               "warning": (("Five-point calibration used. " if mode == "five-point calibrated alignment" else "Face-rectangle mapping is not eye/nose/mouth landmark calibration. ") + 
