@@ -50,9 +50,16 @@ def harmonize_aligned_face(warped, template, alpha, face_rect):
     # Smooth skin eligibility protects dark features from a colored fringe.
     skin_weight=cv2.GaussianBlur(skin.astype(np.float32),(0,0),
                                  sigmaX=2.5,sigmaY=2.5)
-    strength=boundary_weight*skin_weight*np.clip(a*2.0,0,1)
+    # The blurred skin-weight mask only softens the *skin* transition:
+    # non-skin pixels remain untouched, including dark eyes/brows/lips.
+    # A pure LAB round-trip can shift RGB channels by one value even at
+    # zero strength, so copy original bytes back wherever no correction
+    # is allowed, instead of trusting the converted zero-delta pixels.
+    strength=boundary_weight*skin_weight*skin.astype(np.float32)*np.clip(a*2.0,0,1)
     adjusted=np.clip(source_lab+strength[:,:,None]*delta,0,255)
-    return cv2.cvtColor(np.rint(adjusted).astype(np.uint8),cv2.COLOR_LAB2RGB)
+    corrected=cv2.cvtColor(np.rint(adjusted).astype(np.uint8),cv2.COLOR_LAB2RGB)
+    corrected[strength<=1e-5]=warped[strength<=1e-5]
+    return corrected
 
 
 def composite_harmonized(warped,template,alpha,face_rect):
