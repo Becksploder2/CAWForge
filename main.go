@@ -158,6 +158,7 @@ var autoFaceLastSelected string
 var autoFaceLowConfidence bool
 var textureExpressionNote string
 var textureRotationNote string
+var textureObstructionNote string
 type textureProgressEvent struct{
  Stage string `json:"stage"`
  Percent int `json:"percent"`
@@ -385,12 +386,20 @@ func generateTexture(photoPath,outPath,templatePath,progressDir string,autoTempl
   AutoTemplate *struct{LowConfidence bool `json:"low_confidence"`} `json:"auto_template"`
   Expression *struct{Applied bool `json:"applied"`; Status string `json:"status"`; Note string `json:"note"`} `json:"expression_preparation"`
   Rotation *struct{Applied bool `json:"applied"`; Degrees float64 `json:"degrees"`; Status string `json:"status"`} `json:"photo_auto_rotation"`
+  Obstruction *struct{Glasses string `json:"glasses"`; Bangs string `json:"bangs"`; Piercings string `json:"piercings"`} `json:"obstruction_cleanup"`
  }
  if json.Unmarshal(bytes.TrimSpace(logs),&summary)==nil && summary.SelectedTemplate!=""{
   matchMu.Lock();autoFaceLastSelected=filepath.Base(summary.SelectedTemplate)
   autoFaceLowConfidence=summary.AutoTemplate!=nil&&summary.AutoTemplate.LowConfidence
   textureExpressionNote=""
   textureRotationNote=""
+  textureObstructionNote=""
+  if summary.Obstruction!=nil {
+   if summary.Obstruction.Glasses=="local-inpaint-applied" {textureObstructionNote+=" Glasses frame cleanup applied."}
+   if summary.Obstruction.Bangs=="thin-strands-inpainted" {textureObstructionNote+=" Forehead strand cleanup applied."}
+   if summary.Obstruction.Glasses=="too-much-occlusion-review-needed" || summary.Obstruction.Bangs=="too-much-occlusion-review-needed" {textureObstructionNote+=" WARNING: heavy glasses/hair occlusion needs a clearer photo."}
+   textureObstructionNote+=" Piercing removal is not supported by the current parser."
+  }
   if summary.Rotation!=nil && summary.Rotation.Applied {textureRotationNote=fmt.Sprintf(" Photo auto-rotated %.1f degrees to level eyes.",summary.Rotation.Degrees)}
   if summary.Expression!=nil {
    if summary.Expression.Applied {textureExpressionNote=" Mild mouth-corner expression correction applied (not full neutral-face synthesis)."}
@@ -529,7 +538,7 @@ func startTexture(){
    faceTextureStatus="Face texture saved with "+selectedLabel+" (inspect alignment): "+path
    if !removeHair{faceTextureStatus+=" [Hair/neck removal unavailable: model not installed; original hair may remain.]"}
    if autoFaceLowConfidence{faceTextureStatus="LOW CONFIDENCE skin base: manually verify "+selectedLabel+". "+faceTextureStatus}
-   faceTextureStatus+=textureRotationNote+textureExpressionNote
+   faceTextureStatus+=textureRotationNote+textureExpressionNote+textureObstructionNote
    faceTexturePreviewPath=path
   }
   matchMu.Unlock()
