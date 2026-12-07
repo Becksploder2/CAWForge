@@ -145,5 +145,5 @@ def masked_composite(source, template, source_rect, target_rect, mask):
         source,template.shape,matrix,mask)
     # Remove the photo cutout edge; leave the center fully detailed.
     coverage=soften_face_cutout_edge(coverage,tw)
-    output = warped.astype(np.float32)*coverage[:,:,None] + template.astype(np.float32)*(1-coverage[:,:,None])
-    return np.clip(np.rint(output),0,255).astype(np.uint8)
+    from face_harmonization import composite_harmonized
+    return composite_harmonized(warped,template,coverage,target_rect)
