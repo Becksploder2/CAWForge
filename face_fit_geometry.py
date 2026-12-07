@@ -63,9 +63,8 @@ def face_fit_transform(source_rect, target_rect, mask=None, *, source_shape=None
 def warp_photo_and_mask(source, template_shape, transform, mask=None):
     """Warp the full face, keeping all pixels outside the photo footprint out."""
     height, width = template_shape[:2]
-    warped = cv2.warpAffine(source, transform, (width, height),
-                            flags=cv2.INTER_CUBIC,
-                            borderMode=cv2.BORDER_REFLECT_101)
+    from texture_quality import warp_face_high_quality
+    warped = warp_face_high_quality(source,transform,template_shape)
     valid = cv2.warpAffine(np.ones(source.shape[:2], np.float32),
                            transform, (width, height), flags=cv2.INTER_LINEAR,
                            borderMode=cv2.BORDER_CONSTANT)
