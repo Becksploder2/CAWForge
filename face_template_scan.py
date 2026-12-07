@@ -19,6 +19,26 @@ SIZE = 820
 MAX_PIXELS = 35_000_000
 
 
+def focus_face_preview(image, face_rect, *, margin=0.20):
+    """Crop preview around the face, not the person's torso or background.
+
+    Preserve some forehead/chin context; retain the true face rectangle in
+    the cropped coordinate system. Does not alter the source used for export.
+    """
+    height,width=image.shape[:2]
+    x,y,w,h=map(float,face_rect)
+    side=max(w,h)*(1+2*margin)
+    cx=x+w/2
+    cy=y+h*.48
+    left=max(0,round(cx-side/2))
+    top=max(0,round(cy-side/2))
+    right=min(width,round(cx+side/2))
+    bottom=min(height,round(cy+side/2))
+    if right<=left or bottom<=top:
+        return image,(x,y,w,h)
+    return image[top:bottom,left:right],(x-left,y-top,w,h)
+
+
 def emit_progress(progress_dir, stage, percent, image=None, rect=None):
     """Publish an actual completed processing stage, atomically, for the live viewer.
 
@@ -32,6 +52,10 @@ def emit_progress(progress_dir, stage, percent, image=None, rect=None):
     event = {"stage": stage, "percent": int(percent)}
     if image is not None:
         picture = np.ascontiguousarray(image)
+        if rect is not None:
+            # Show the face at useful size in the live preview; processing
+            # continues from the original full-resolution photo.
+            picture,rect = focus_face_preview(picture,rect)
         # Stage screenshots are previews, not duplicate full-resolution input
         # photos. Limit preview encoding cost and memory for 35-MP sources.
         height, width = picture.shape[:2]
