@@ -285,9 +285,8 @@ def composite(source, template, source_rect, target_rect):
     from face_parsing_backend import soften_face_cutout_edge
     mask=soften_face_cutout_edge(mask,tw)
     # Keep UV template pixel data elsewhere untouched.
-    result = (warped.astype(np.float32)*mask[:,:,None] +
-              template.astype(np.float32)*(1-mask[:,:,None]))
-    return np.clip(result, 0, 255).astype(np.uint8)
+    from face_harmonization import composite_harmonized
+    return composite_harmonized(warped,template,mask,target_rect)
 
 
 def read_landmarks(path, shape):
@@ -331,7 +330,8 @@ def landmark_composite(source, template, source_points, target_points, target_re
     mask *= bounded
     from face_parsing_backend import soften_face_cutout_edge
     mask=soften_face_cutout_edge(mask,w)
-    return np.rint(warped*mask[:,:,None]+template*(1-mask[:,:,None])).clip(0,255).astype(np.uint8)
+    from face_harmonization import composite_harmonized
+    return composite_harmonized(warped,template,mask,target_rect)
 
 
 def generate(photo, template_path, output, report=None, progress_dir=None,
